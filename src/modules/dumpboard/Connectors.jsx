@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
-import { BezierCurve, ArrowElbowRight, LineSegment, ArrowRight, ArrowsLeftRight, Minus, LineSegments, TextT, ArrowCounterClockwise, Trash } from '@phosphor-icons/react'
+import { BezierCurve, ArrowElbowRight, LineSegment, ArrowRight, ArrowsLeftRight, Minus, LineSegments, TextT, ArrowCounterClockwise, LinkBreak } from '@phosphor-icons/react'
 import { useCanvasStore } from '../../store/canvasStore.js'
 import { connectorGeometry, pointAt, nearestT } from '../../utils/connectorPath.js'
 
 // Connectors v2 — splines that leave each item square to a side, with a style
 // (curve / elbow / straight), end caps, dashes, a draggable bend, labels that
-// slide along the line, and reconnectable ends. Geometry is in canvas space and
+// slide along the line, and reconnectable ends. Links are breakable: drag an
+// end off onto empty board, Alt-click the line, or Break link in its bar. Geometry is in canvas space and
 // mapped to screen here so strokes stay a constant pixel weight at any zoom.
 const hitItem = (p, exclude) =>
   useCanvasStore
@@ -79,6 +80,12 @@ export default function Connectors({ edges, itemById, panX, panY, zoom, selected
   const startBend = (ev, e) => {
     if (ev.button !== 0) return
     ev.stopPropagation()
+    // Alt-click snips the link outright — the quick way to break one.
+    if (ev.altKey) {
+      ev.preventDefault()
+      removeEdge(e.id)
+      return
+    }
     selectEdge(e.id)
     const g = geo.get(e.id)
     if (!g) return
@@ -107,9 +114,15 @@ export default function Connectors({ edges, itemById, panX, panY, zoom, selected
       onMove: (mv) => setReconnect({ edgeId: e.id, end, ...toCanvas(mv) }),
       onEnd: (uv) => {
         setReconnect(null)
-        const hit = hitItem(toCanvas(uv), other)
-        const dup = hit && useCanvasStore.getState().edges.some((x) => x.id !== e.id && ((x.from === other && x.to === hit.id) || (x.to === other && x.from === hit.id)))
-        if (hit && hit.id !== e[end] && !dup) updateEdge(e.id, { [end]: hit.id, fromSide: undefined, toSide: undefined })
+        const at = toCanvas(uv)
+        const hit = hitItem(at, other)
+        // Let go over the item at the link's other end: nothing to reconnect
+        // to, so treat it as a cancel rather than a break.
+        if (!hit && hitItem(at)?.id === other) return
+        // Pulled off onto empty board: the link breaks (one undo step).
+        if (!hit) return removeEdge(e.id)
+        const dup = useCanvasStore.getState().edges.some((x) => x.id !== e.id && ((x.from === other && x.to === hit.id) || (x.to === other && x.from === hit.id)))
+        if (hit.id !== e[end] && !dup) updateEdge(e.id, { [end]: hit.id, fromSide: undefined, toSide: undefined })
       },
       onClick: () => setReconnect(null),
     })
@@ -267,7 +280,7 @@ export default function Connectors({ edges, itemById, panX, panY, zoom, selected
                   key={end}
                   onPointerDown={(ev) => startReconnect(ev, selected, end)}
                   onMouseDown={(ev) => ev.stopPropagation()}
-                  title="Drag to reconnect"
+                  title="Drag to another item to reconnect · drag off to break"
                   className="absolute pointer-events-auto w-3 h-3 rounded-full cursor-crosshair"
                   style={{ left: s.x, top: s.y, transform: 'translate(-50%, -50%)', background: 'var(--surface)', border: '1.5px solid var(--accent)' }}
                 />
@@ -301,7 +314,7 @@ function EdgeBar({ edge, at, updateEdge, removeEdge, onLabel }) {
         <B icon={TextT} label="Label" onClick={onLabel} />
         {!!edge.bend && <B icon={ArrowCounterClockwise} label="Reset bend" onClick={() => updateEdge(edge.id, { bend: 0 })} />}
         <Sep />
-        <B icon={Trash} label="Delete connector" onClick={() => removeEdge(edge.id)} />
+        <B icon={LinkBreak} label="Break link (Alt-click the line)" onClick={() => removeEdge(edge.id)} />
       </div>
     </div>
   )

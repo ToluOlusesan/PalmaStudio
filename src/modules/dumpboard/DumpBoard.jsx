@@ -1,7 +1,7 @@
 import { useEffect, useCallback, useRef, useState, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Minus, Plus, ArrowsIn, Crop, Play, Pause, FilmSlate, ArrowLineUp, ArrowLineDown, Copy, Clipboard, ArrowCounterClockwise, Trash, FolderOpen, LinkSimple, Export, ArrowRight, ArrowsLeftRight, SelectionPlus, SelectionSlash, AlignLeft, AlignRight, AlignTop, AlignBottom, AlignCenterHorizontal, AlignCenterVertical, Rows, Columns, Lock, LockOpen, TextT, Hand, GridFour, Kanban, ArrowsHorizontal, SquareSplitHorizontal, CopySimple, Palette } from '@phosphor-icons/react'
-import { useCanvasStore, GROUP_COLORS, FRAME_SWATCHES } from '../../store/canvasStore.js'
+import { Minus, Plus, ArrowsIn, Crop, Play, Pause, FilmSlate, ArrowLineUp, ArrowLineDown, Copy, Clipboard, ArrowCounterClockwise, Trash, FolderOpen, LinkSimple, Export, ArrowRight, ArrowsLeftRight, SelectionPlus, SelectionSlash, AlignLeft, AlignRight, AlignTop, AlignBottom, AlignCenterHorizontal, AlignCenterVertical, Rows, Columns, Lock, LockOpen, TextT, Hand, GridFour, Kanban, ArrowsHorizontal, CopySimple, Palette, Check, LinkBreak } from '@phosphor-icons/react'
+import { useCanvasStore, GROUP_COLORS, FRAME_SWATCHES, groupBoxes as frameBounds } from '../../store/canvasStore.js'
 import { useStoryboardStore } from '../../store/storyboardStore.js'
 import { useProjectStore } from '../../store/projectStore.js'
 import { useSessionStore } from '../../store/sessionStore.js'
@@ -18,15 +18,15 @@ import { copyItemsToClipboard } from '../../utils/systemClipboard.js'
 import { appendBoardItem, landBoardItem } from '../../utils/boardOps.js'
 import { uid } from '../../utils/id.js'
 import CanvasItem from './CanvasItem.jsx'
+import { batchMinScale, scaleBatch } from '../../utils/scaleItems.js'
 import Connectors from './Connectors.jsx'
-import CompareView from './CompareView.jsx'
 import CanvasToolbar, { ToolDock } from './CanvasToolbar.jsx'
 import MediaLightbox from '../../components/MediaLightbox.jsx'
 import ContextMenu from '../../components/ContextMenu.jsx'
 
-// The Dump Board: an infinite, dot-gridded canvas. The creative inbox — messy
+// The Board: an infinite canvas. The creative inbox — messy
 // by design. Pan (space/middle-drag or Pan tool), zoom (wheel), drop files,
-// paste screenshots, double-click for a note. Grid Snap is always on; Tidy and
+// paste screenshots, double-click for a label (right-click for a note). Grid Snap is always on; Tidy and
 // Breathe are one-shot layout actions with single-level Ctrl/Cmd+Z undo.
 // Give a copied set of items fresh groupIds so duplicates/pastes form their own
 // independent groups instead of silently merging into the originals.
@@ -73,6 +73,7 @@ export default function DumpBoard({
   const linking = useCanvasStore((s) => s.linking)
   const selectEdge = useCanvasStore((s) => s.selectEdge)
   const removeEdge = useCanvasStore((s) => s.removeEdge)
+  const breakLinks = useCanvasStore((s) => s.breakLinks)
 
   const deleteItem = useCanvasStore((s) => s.deleteItem)
   const bringToFront = useCanvasStore((s) => s.bringToFront)
@@ -123,7 +124,13 @@ export default function DumpBoard({
 
   // Bounding box + frame colour per group (canvas coords) for the group outline,
   // plus the set of groups that currently have a selected member (drawn brighter).
+  // While members are dragged, a frame keeps the shape it had before the drag
+  // (unless the whole frame is moving), so you can see whether a drop lands
+  // inside it — the same bounds the drop itself is judged by.
+  const dragFrom = useCanvasStore((s) => s.dragFrom)
+  const storeGliding = useCanvasStore((s) => s.gliding)
   const groupBoxes = useMemo(() => {
+    const held = dragFrom ? frameBounds(items, null, dragFrom) : null
     const m = new Map()
     for (const it of items) {
       if (!it.groupId) continue
@@ -147,8 +154,8 @@ export default function DumpBoard({
         })
       }
     }
-    return [...m.entries()].map(([id, b]) => ({ id, ...b }))
-  }, [items])
+    return [...m.entries()].map(([id, b]) => ({ id, ...b, ...(held?.get(id) || {}) }))
+  }, [items, dragFrom])
 
   const selectedGroupIds = useMemo(() => {
     const sel = new Set(selectedIds)
@@ -190,6 +197,8 @@ export default function DumpBoard({
 
   // Group / connector whose label is being edited inline (screen-space overlay).
   const [editingGroup, setEditingGroup] = useState(null)
+  // A selection-box (or frame-edge) scale is in progress — hides the toolbar.
+  const [boxSizing, setBoxSizing] = useState(false)
 
   // Drag a frame by its title: selects every member and moves them as one, one
   // undo step. A click without movement just selects the frame.
@@ -281,32 +290,16 @@ export default function DumpBoard({
     [addItem, centreOfViewport]
   )
 
-  // ---- Directions ------------------------------------------------------
-  // Compare: open the frame beside its most likely counterpart — another
-  // "Direction …" frame if this is one, else the nearest frame on the board.
-  const [compare, setCompare] = useState(null)
-  const openCompare = useCallback((groupId) => {
-    const its = useCanvasStore.getState().items
-    const boxes = new Map()
-    for (const it of its) {
-      if (!it.groupId) continue
-      const b = boxes.get(it.groupId) || { id: it.groupId, name: it.groupName || '', x: 0, y: 0, n: 0 }
-      b.x += it.x
-      b.y += it.y
-      b.n++
-      boxes.set(it.groupId, b)
-    }
-    const me = boxes.get(groupId)
-    const others = [...boxes.values()].filter((b) => b.id !== groupId)
-    if (!me || !others.length) return flashToast('Add another frame to compare against')
-    // Siblings first ("Mood" ↔ "Mood B"), then other "Direction …" frames.
-    const stem = (n) => n.replace(/\s+[A-Z]$/, '').toLowerCase()
-    const siblings = others.filter((b) => me.name && stem(b.name) === stem(me.name))
-    const dirLike = (b) => /^direction/i.test(b.name)
-    const pool = siblings.length ? siblings : dirLike(me) && others.some(dirLike) ? others.filter(dirLike) : others
-    const d = (b) => Math.hypot(b.x / b.n - me.x / me.n, b.y / b.n - me.y / me.n)
-    setCompare({ left: groupId, right: pool.sort((a, b) => d(a) - d(b))[0].id })
-  }, [flashToast])
+  // Label: bare text on the board (an Xmind-style floating topic). It opens
+  // ready to type and sizes itself to its text (see LabelItem in CanvasItem).
+  // `at` is where the label's centre should land.
+  const addLabel = useCallback(
+    (at) => {
+      const p = at || centreOfViewport()
+      addItem({ type: 'label', content: '', x: Math.round(p.x - 40), y: Math.round(p.y - 17), width: 80, height: 34, autoEdit: true })
+    },
+    [addItem, centreOfViewport]
+  )
 
   // Duplicate a frame as a new direction beside it ("Mood" → "Mood B").
   const duplicateFrame = useCallback((groupId) => {
@@ -594,6 +587,12 @@ export default function DumpBoard({
         }
         return
       }
+      // Pointer modes: V select, H pan. Not while a modal / menu / viewer is up.
+      if (!mod && !e.shiftKey && !e.altKey && (key === 'v' || key === 'h')) {
+        if (menu || viewer || picker || document.querySelector('[role="dialog"], [aria-modal="true"]')) return
+        useCanvasStore.getState().setTool(key === 'v' ? 'select' : 'pan')
+        return
+      }
       if (e.key === 'Escape') {
         if (showHelp) setShowHelp(false)
         else if (useCanvasStore.getState().selectedEdgeId) selectEdge(null)
@@ -662,7 +661,7 @@ export default function DumpBoard({
 
   const onDoubleClick = (e) => {
     if (!isCanvasBg(e)) return
-    addNote(drop.toCanvas(e.clientX, e.clientY))
+    addLabel(drop.toCanvas(e.clientX, e.clientY))
   }
 
   // Right-click menus. On an item: per-item actions. On empty canvas: add/arrange.
@@ -676,7 +675,9 @@ export default function DumpBoard({
   // crop), rather than the fixed rectangle the old menu entry forced — which on
   // a portrait image just cropped it differently.
   const resetSize = (itemsToReset) => {
-    if (!itemsToReset?.length) return
+    // Labels size themselves to their text, so there's nothing to reset.
+    itemsToReset = (itemsToReset || []).filter((it) => it.type !== 'label')
+    if (!itemsToReset.length) return
     useCanvasStore.getState().pushHistory()
     Promise.all(itemsToReset.map(async (it) => {
       const fallback = DEFAULT_SIZE[it.type] || DEFAULT_SIZE.image
@@ -781,11 +782,13 @@ export default function DumpBoard({
   const exportBoard = async (format = 'png', scale = 2) => {
     const its = useCanvasStore.getState().items
     const eds = useCanvasStore.getState().edges
+    // Drawn in the board's current look (light / dark).
+    const opts = { theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light' }
     if (format === 'pdf') {
-      const uri = await boardToPdfDataUri(its, eds, scale)
+      const uri = await boardToPdfDataUri(its, eds, scale, opts)
       if (uri) await saveDataUrl('palma-board.pdf', uri, [{ name: 'PDF', extensions: ['pdf'] }])
     } else {
-      const dataUrl = await exportBoardImage(its, eds, scale)
+      const dataUrl = await exportBoardImage(its, eds, scale, opts)
       if (dataUrl) await saveDataUrl('palma-board.png', dataUrl, [{ name: 'PNG Image', extensions: ['png'] }])
     }
   }
@@ -845,6 +848,69 @@ export default function DumpBoard({
     flashToast(`${mode === 'move' ? 'Moved' : 'Copied'} ${toMove.length} to ${target.name}`)
   }
 
+  // Scale the whole selection from its box (or a frame from its own edges):
+  // every unlocked member scales together about the side opposite the handle,
+  // aspect locked, as one undo step. A Grid / Masonry / Row frame re-flows on
+  // release so its gutters come back to the frame's even gap.
+  const startSelectionResize = (e, dir) => {
+    if (e.button !== 0) return
+    e.stopPropagation()
+    e.preventDefault()
+    const st = useCanvasStore.getState()
+    const sel = st.items.filter((it) => st.selectedIds.includes(it.id))
+    const batch = sel.filter((it) => !it.locked)
+    if (!batch.length) return
+    // Anchor on the box the handles are drawn on (locked members included), so
+    // the side opposite the handle really stays put.
+    const left = Math.min(...sel.map((it) => it.x))
+    const top = Math.min(...sel.map((it) => it.y))
+    const right = Math.max(...sel.map((it) => it.x + it.width))
+    const bottom = Math.max(...sel.map((it) => it.y + it.height))
+    const gw = right - left || 1
+    const gh = bottom - top || 1
+    const W = dir.includes('w')
+    const E = dir.includes('e')
+    const N = dir.includes('n')
+    const S = dir.includes('s')
+    const ax = W ? right : E ? left : (left + right) / 2
+    const ay = N ? bottom : S ? top : (top + bottom) / 2
+    const minK = batchMinScale(batch)
+    const z = st.zoom
+    const sx = e.clientX
+    const sy = e.clientY
+    const groupIds = new Set(batch.map((it) => it.groupId).filter(Boolean))
+    const frameId = groupIds.size === 1 && batch.every((it) => it.groupId) ? [...groupIds][0] : null
+    let pushed = false
+    setBoxSizing(true)
+    const move = (ev) => {
+      if (!pushed) {
+        pushed = true
+        useCanvasStore.getState().pushHistory()
+      }
+      const rx = (ev.clientX - sx) / z
+      const ry = (ev.clientY - sy) / z
+      const dx = E ? rx : W ? -rx : 0
+      const dy = S ? ry : N ? -ry : 0
+      const delta = E || W ? (N || S ? (dx * gw + dy * gh) / (gw * gw + gh * gh) : dx / gw) : dy / gh
+      const k = Math.max(minK, 1 + delta)
+      useCanvasStore.getState().updateItems(scaleBatch(batch, k, ax, ay))
+    }
+    const up = () => {
+      setBoxSizing(false)
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      if (!pushed || !frameId) return
+      const s2 = useCanvasStore.getState()
+      const members = s2.items.filter((it) => it.groupId === frameId)
+      if (!members.length) return
+      const origin = { x: Math.min(...members.map((m) => m.x)), y: Math.min(...members.map((m) => m.y)) }
+      if ((members[0].groupLayout || 'free') !== 'free') s2.arrangeGroup(frameId, origin)
+      else s2.clearFrameOverlap(frameId)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+
   const otherProjects = projects.filter((p) => p.id !== sessionId && !p.deleted)
 
   // Stable so memoised CanvasItems don't re-render every drag frame.
@@ -863,7 +929,18 @@ export default function DumpBoard({
           { label: 'Copy', icon: Copy, hint: 'Ctrl C', onClick: () => copyItems(menuTargetItems()) },
           { label: 'Paste', icon: Clipboard, hint: 'Ctrl V', onClick: () => pasteFromMenu() },
           { label: 'Duplicate', icon: Copy, hint: 'Ctrl D', onClick: () => duplicate(menu.item) },
-          { label: 'Reset size', icon: ArrowCounterClockwise, onClick: () => resetSize(menuTargetItems()) },
+          ...(menu.item.type !== 'label'
+            ? [{ label: 'Reset size', icon: ArrowCounterClockwise, onClick: () => resetSize(menuTargetItems()) }]
+            : menu.item.fontSize
+              ? [{
+                  label: 'Reset text size',
+                  icon: ArrowCounterClockwise,
+                  onClick: () => {
+                    pushHistory()
+                    updateItem(menu.item.id, { fontSize: undefined })
+                  },
+                }]
+              : []),
           ...(hasCrop(menu.item)
             ? [{ label: 'Reset crop', icon: Crop, onClick: () => updateItem(menu.item.id, { crop: null }) }]
             : []),
@@ -904,6 +981,9 @@ export default function DumpBoard({
           ...(isElectron() && (menu.item.type === 'image' || menu.item.type === 'video')
             ? [{ label: 'Relink file…', icon: LinkSimple, onClick: () => relink(menu.item) }]
             : []),
+          ...(edges.some((e) => e.from === menu.item.id || e.to === menu.item.id)
+            ? [{ label: 'Break links', icon: LinkBreak, onClick: () => breakLinks(menuTargetItems().map((it) => it.id)) }]
+            : []),
           ...(menu.item.type === 'comment' && menu.item.anchorId
             ? [{ label: 'Unpin from image', onClick: () => updateItem(menu.item.id, { anchorId: null }) }]
             : []),
@@ -920,6 +1000,7 @@ export default function DumpBoard({
           { label: 'Delete', icon: Trash, danger: true, hint: 'Del', onClick: () => deleteItem(menu.item.id) },
         ]
       : [
+          { label: 'Add label', icon: TextT, hint: 'Double-click', onClick: () => addLabel(menu.bgPos) },
           { label: 'Add note', onClick: () => addNote(menu.bgPos) },
           { label: 'Add comment', onClick: () => addComment(menu.bgPos) },
           { separator: true },
@@ -952,19 +1033,9 @@ export default function DumpBoard({
         onDragOver={drop.handleDragOver}
         onDragLeave={drop.handleDragLeave}
         onDrop={drop.handleDrop}
-        className="canvas-grain relative flex-1 overflow-hidden"
+        className="relative flex-1 overflow-hidden"
         style={{
           backgroundColor: 'var(--bg)',
-          backgroundImage:
-            'radial-gradient(circle, var(--grid-dot) 1px, transparent 1px)',
-          // Rounded to a whole pixel: a fractional tile size (e.g. 22×0.92 =
-          // 20.24px) repeated across a wide canvas accumulates sub-pixel
-          // rounding error tile-to-tile, which can show up as a visible seam
-          // partway across — worse under non-100% OS display scaling.
-          backgroundSize: `${Math.round(22 * zoom)}px ${Math.round(22 * zoom)}px`,
-          // Modulo keeps the offset inside one tile so the world-anchored dots
-          // track pan/zoom without drifting to huge pixel values.
-          backgroundPosition: `${panX % Math.round(22 * zoom)}px ${panY % Math.round(22 * zoom)}px`,
           cursor: panMode ? (isPanning ? 'grabbing' : 'grab') : 'default',
         }}
       >
@@ -996,9 +1067,8 @@ export default function DumpBoard({
             // GPU-upscaling a stale base-resolution texture (the "blurry when
             // zoomed in" bug). `interacting` flips off ~160ms after motion stops.
             willChange: interacting ? 'transform' : 'auto',
-            // Above the paper-grain ::before so cards sit cleanly on the texture.
             zIndex: 1,
-            // Inverse zoom for item chrome (Send-to-Focus pill, note colour pill,
+            // Inverse zoom for item chrome (note colour pill,
             // video controls) to counter-scale against, so it stays crisp instead
             // of rasterising up and blurring when zoomed in. Clamped to ≤1: when
             // zoomed OUT (zoom<1) we must NOT enlarge the chrome — that made the
@@ -1009,11 +1079,11 @@ export default function DumpBoard({
             '--control-inv-zoom': 1 / zoom,
           }}
         >
-          {/* Group frames — a coloured outline around each group's bounding box.
-              Solid/brighter when selected or being targeted by a drop; dashed and
-              quiet otherwise. A targeted group also gets a faint colour wash so
-              it's clear where a dragged item will land. Sits behind items
-              (zIndex 0) and never intercepts pointer events. */}
+          {/* Group frames — a coloured outline + wash around each group's
+              bounding box, strong enough to read as a region at rest; fully
+              saturated when selected or targeted by a drop. The border is
+              counter-scaled so it holds its screen thickness at any zoom. Sits
+              behind items (zIndex 0) and never intercepts pointer events. */}
           {groupBoxes.map((g) => {
             const active = selectedGroupIds.has(g.id)
             const targeted = dropTargetGroupId === g.id
@@ -1021,15 +1091,15 @@ export default function DumpBoard({
             return (
               <div
                 key={g.id}
-                className={`frame-box absolute pointer-events-none ${animating ? 'gliding' : ''}`}
+                className={`frame-box absolute pointer-events-none ${animating || storeGliding ? 'gliding' : ''}`}
                 style={{
                   left: g.minX - FRAME_PAD,
                   top: g.minY - FRAME_PAD,
                   width: g.maxX - g.minX + FRAME_PAD * 2,
                   height: g.maxY - g.minY + FRAME_PAD * 2,
-                  borderRadius: 14,
-                  border: `1px solid color-mix(in srgb, ${color} ${active || targeted ? 70 : 28}%, transparent)`,
-                  background: `color-mix(in srgb, ${color} ${targeted ? 12 : 5}%, transparent)`,
+                  borderRadius: 16,
+                  border: `calc(${active || targeted ? 2 : 1.5}px * var(--control-inv-zoom, 1)) solid color-mix(in srgb, ${color} ${active || targeted ? 100 : 75}%, transparent)`,
+                  background: `color-mix(in srgb, ${color} ${targeted ? 16 : active ? 12 : 9}%, transparent)`,
                   zIndex: 0,
                 }}
               />
@@ -1043,7 +1113,7 @@ export default function DumpBoard({
               zoom={zoom}
               selected={selectedIds.includes(item.id)}
               panMode={panMode}
-              animating={animating}
+              animating={animating || storeGliding}
               onContextMenu={openItemMenu}
               onOpenMedia={setViewer}
             />
@@ -1111,6 +1181,66 @@ export default function DumpBoard({
           })}
         </div>
 
+        {/* Selection box handles — for a multi-selection, or a frame picked by
+            its title chip, the handles sit on the box's edges (a frame's own
+            outline) rather than on every picture inside it. Screen space, so
+            they keep their size at any zoom. */}
+        {selection &&
+          selection.count > 1 &&
+          !selection.allLocked &&
+          !marquee &&
+          !panMode &&
+          !draggingItems &&
+          (() => {
+            // Frame-shaped only when it IS the whole frame; a few members
+            // shift-picked inside one get a plain selection box.
+            const whole = selection.grouped && items.filter((it) => it.groupId === selection.groupId).length === selection.count
+            const pad = whole ? FRAME_PAD : 0
+            const l = panX + (selection.minX - pad) * zoom
+            const t = panY + (selection.minY - pad) * zoom
+            const w = (selection.maxX - selection.minX + pad * 2) * zoom
+            const h = (selection.maxY - selection.minY + pad * 2) * zoom
+            return (
+              // Under the frame title chips (z-20) so the top-left handle
+              // never steals a press meant for dragging the frame by its chip.
+              <div className="absolute inset-0 z-[15] pointer-events-none overflow-hidden">
+                <div
+                  className="absolute"
+                  style={{
+                    left: l,
+                    top: t,
+                    width: w,
+                    height: h,
+                    borderRadius: whole ? 16 : 3,
+                    boxShadow: whole ? 'none' : '0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent)',
+                  }}
+                >
+                  {BOX_HANDLES.map(({ dir, left, top, cursor, side }) => (
+                    <div
+                      key={dir}
+                      onMouseDown={(e) => startSelectionResize(e, dir)}
+                      title="Drag to scale the selection together"
+                      className="absolute pointer-events-auto grid place-items-center"
+                      style={{
+                        left,
+                        top,
+                        width: side === 'v' ? 16 : side === 'h' ? 28 : 20,
+                        height: side === 'v' ? 28 : side === 'h' ? 16 : 20,
+                        transform: 'translate(-50%, -50%)',
+                        cursor,
+                      }}
+                    >
+                      <span
+                        className={side === 'v' ? 'w-[5px] h-3.5 rounded-full' : side === 'h' ? 'w-3.5 h-[5px] rounded-full' : 'w-2.5 h-2.5 rounded-[2px]'}
+                        style={{ background: 'var(--bg)', border: '1.5px solid var(--accent)', boxShadow: '0 1px 2px rgba(0,0,0,0.18)' }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          })()}
+
         {/* Floating selection toolbar — Miro-style. Sits above (or below, near the
             top edge) the multi-selection, in screen space. */}
         {selection &&
@@ -1118,6 +1248,7 @@ export default function DumpBoard({
           !panMode &&
           !draggingItems &&
           !editingGroup &&
+          !boxSizing &&
           (() => {
             const cx = panX + ((selection.minX + selection.maxX) / 2) * zoom
             // A selected frame's title chip sits above it, so lift clear of it.
@@ -1152,7 +1283,6 @@ export default function DumpBoard({
                         <SelBtn key={mode} icon={icon} label={label} active={selection.layout === mode} onClick={() => glide(() => setGroupLayout(selection.groupId, mode))} />
                       ))}
                       <SelSep />
-                      <SelBtn icon={SquareSplitHorizontal} label="Compare side by side" onClick={() => openCompare(selection.groupId)} />
                       <SelBtn icon={CopySimple} label="Duplicate as new direction" onClick={() => duplicateFrame(selection.groupId)} />
                       <SelSep />
                       <SelBtn icon={TextT} label="Rename frame" onClick={() => setEditingGroup(selection.groupId)} />
@@ -1187,7 +1317,7 @@ export default function DumpBoard({
             <div className="text-center">
               <div className="text-[13px] text-ink-3 font-light">{emptyHint}</div>
               <div className="text-[11px] text-ink-3 opacity-60 mt-1.5">
-                Double-click for a note · space + drag to pan · scroll to zoom
+                Double-click for a label · right-click for a note · space + drag to pan
               </div>
             </div>
           </div>
@@ -1268,15 +1398,15 @@ export default function DumpBoard({
           )}
         </AnimatePresence>
 
-        {/* Drawing tools — floating dock, pinned bottom-centre over the canvas. */}
+        {/* Board tools — a dock floating on the canvas's bottom edge. */}
         <ToolDock
+          onAddLabel={() => addLabel()}
           onAddNote={() => addNote()}
           onAddComment={() => addComment()}
           onAddFiles={addFiles}
           onTidy={handleTidy}
           extra={tools}
         />
-        {compare && <CompareView leftId={compare.left} rightId={compare.right} onClose={() => setCompare(null)} />}
 
         {/* Zoom control — vertical stack, pinned bottom-right, always visible.
             The reliable way to zoom the board (trackpad pinch isn't forwarded by
@@ -1314,7 +1444,10 @@ const SHORTCUTS = [
   ['Frame · Unframe', 'Ctrl G · Ctrl Shift G'],
   ['Lock · Unlock', 'Ctrl L'],
   ['Send to Storyboard', 'Ctrl B'],
-  ['Connect items', 'Drag the top link dot'],
+  ['Select · Pan', 'V · H'],
+  ['Connect items', 'Drag the dot above an item'],
+  ['Break a link', 'Alt-click it · drag an end off'],
+  ['Rearrange a frame · take an item out', 'Drag inside it · drag it out'],
   ['Delete selection', 'Del · Backspace'],
   ['Nudge (fine with Shift)', 'Arrow keys'],
   ['Undo · Redo', 'Ctrl Z · Ctrl Shift Z'],
@@ -1322,10 +1455,13 @@ const SHORTCUTS = [
   ['Zoom', 'Ctrl-scroll · pinch · +/−'],
   ['100% · Fit board · Fit selection', 'Ctrl 0 · 1 · 2'],
   ['Scale media (aspect locked)', 'Drag the corner handle'],
+  ['Scale a frame or selection', 'Drag its edge handles'],
+  ['Resize a label\'s text', 'Select it · drag a handle'],
   ['Crop media', 'Ctrl-drag the handle'],
   ['Reposition inside a crop', 'Ctrl-drag the picture'],
   ['Stretch freely', 'Shift-drag the handle'],
-  ['Add note', 'Double-click'],
+  ['Add label', 'Double-click'],
+  ['Add note', 'Right-click → Add note'],
   ['Deselect', 'Esc'],
   ['This cheat-sheet', '?'],
 ]
@@ -1417,6 +1553,17 @@ function ProjectPicker({ mode, count, projects, onPick, onClose }) {
 
 // Floating selection-toolbar button + separator.
 const FRAME_PAD = 20
+// Handles on a selection box / frame edge: four corners plus a bar mid-side.
+const BOX_HANDLES = [
+  { dir: 'nw', left: '0%', top: '0%', cursor: 'nwse-resize' },
+  { dir: 'ne', left: '100%', top: '0%', cursor: 'nesw-resize' },
+  { dir: 'sw', left: '0%', top: '100%', cursor: 'nesw-resize' },
+  { dir: 'se', left: '100%', top: '100%', cursor: 'nwse-resize' },
+  { dir: 'n', left: '50%', top: '0%', cursor: 'ns-resize', side: 'h' },
+  { dir: 's', left: '50%', top: '100%', cursor: 'ns-resize', side: 'h' },
+  { dir: 'w', left: '0%', top: '50%', cursor: 'ew-resize', side: 'v' },
+  { dir: 'e', left: '100%', top: '50%', cursor: 'ew-resize', side: 'v' },
+]
 const LAYOUT_BTNS = [
   { mode: 'free', icon: Hand, label: 'Free layout' },
   { mode: 'grid', icon: GridFour, label: 'Grid layout' },
@@ -1476,44 +1623,63 @@ function FrameColorPopover({ color, onPick, onClose, className = 'left-0 top-ful
       el.removeEventListener('change', onDone)
     }
   }, [])
-  const lc =(color || '').toLowerCase()
+  const lc = (color || '').toLowerCase()
   const custom = !!color && !FRAME_SWATCHES.some((s) => s.toLowerCase() === lc)
+  const ring = '0 0 0 2px var(--surface-3), 0 0 0 3.5px var(--ink)'
+  const rest = 'inset 0 0 0 0.5px rgba(0,0,0,0.14)'
+  const tick = <Check size={14} weight="regular" className="text-white" style={{ filter: 'drop-shadow(0 1px 1px rgba(0,0,0,0.35))' }} />
   return (
     <div
       ref={ref}
-      className={`pop-in glass-bar absolute z-40 rounded-lg p-2 grid grid-cols-6 gap-1.5 ${className}`}
+      className={`pop-in absolute z-40 w-[204px] rounded-xl p-3 bg-surface-3 border-[0.5px] border-[var(--border-2)] ${className}`}
+      style={{ boxShadow: 'var(--shadow-lifted)' }}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      {FRAME_SWATCHES.map((s) => (
-        <button
-          key={s}
-          title={s}
-          aria-label={`Frame colour ${s}`}
-          onClick={() => {
-            onPick(s)
-            onClose()
+      <div className="flex items-baseline justify-between mb-3 px-0.5">
+        <span className="text-[11px] font-medium text-ink">Frame colour</span>
+        <span className="text-[10px] uppercase tracking-[0.04em] tabular-nums text-ink-3">{color || ''}</span>
+      </div>
+      <div className="grid grid-cols-5 gap-2.5">
+        {FRAME_SWATCHES.map((s) => {
+          const on = s.toLowerCase() === lc
+          return (
+            <button
+              key={s}
+              title={s}
+              aria-label={`Frame colour ${s}`}
+              aria-pressed={on}
+              onClick={() => {
+                onPick(s)
+                onClose()
+              }}
+              className="grid place-items-center w-7 h-7 rounded-full transition-transform duration-150 hover:scale-110 active:scale-95"
+              style={{ background: s, boxShadow: on ? ring : rest }}
+            >
+              {on && tick}
+            </button>
+          )
+        })}
+      </div>
+      <div className="h-px my-3 bg-[var(--border)]" />
+      <label className="relative flex items-center gap-2.5 h-9 -mx-1 px-1 rounded-lg cursor-pointer hover:bg-[var(--sand-hover)] transition-colors">
+        <span
+          className="grid place-items-center w-7 h-7 rounded-full shrink-0"
+          style={{
+            background: custom ? color : 'conic-gradient(#ef4444, #f59e0b, #22c55e, #3b82f6, #8b5cf6, #ec4899, #ef4444)',
+            boxShadow: custom ? ring : rest,
           }}
-          className="w-5 h-5 rounded-full transition-transform duration-150 hover:scale-110"
-          style={{ background: s, boxShadow: s.toLowerCase() === lc ? '0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink)' : 'inset 0 0 0 0.5px var(--border-2)' }}
-        />
-      ))}
-      <label
-        title="Custom colour"
-        className="relative w-5 h-5 rounded-full cursor-pointer grid place-items-center overflow-hidden transition-transform duration-150 hover:scale-110"
-        style={{
-          background: custom ? color : 'conic-gradient(#ef4444, #f59e0b, #22c55e, #3b82f6, #8b5cf6, #ec4899, #ef4444)',
-          boxShadow: custom ? '0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink)' : undefined,
-        }}
-      >
-        {!custom && <Plus size={10} weight="bold" className="text-white drop-shadow" />}
+        >
+          {custom ? tick : <span className="w-3 h-3 rounded-full bg-surface-3" />}
+        </span>
+        <span className="text-[12px] text-ink-2">Custom colour…</span>
         {/* Uncontrolled: the native listeners above drive it; React's onChange
             would fire per input and can't tell a pick's start from its end. */}
         <input
           ref={inputRef}
           type="color"
           defaultValue={/^#[0-9a-f]{6}$/i.test(color || '') ? color : '#888888'}
-          className="absolute inset-0 opacity-0 cursor-pointer"
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         />
       </label>
     </div>
@@ -1528,6 +1694,7 @@ function FrameTitle({ name, color, count, onPointerDown, onRename, onColor }) {
       onPointerDown={onPointerDown}
       onDoubleClick={onRename}
       className="frame-title flex items-center gap-1.5 h-6 max-w-[240px] pl-1.5 pr-2 rounded-md text-[12px] leading-none cursor-grab active:cursor-grabbing select-none"
+      style={{ '--frame-c': color }}
     >
       <button
         onPointerDown={(e) => e.stopPropagation()}

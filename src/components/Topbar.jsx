@@ -3,7 +3,7 @@ import { CaretRight } from '@phosphor-icons/react'
 
 // 52px topbar. Page title in the app's single sans voice, or a breadcrumb trail for project
 // views. Right slot holds contextual actions (search, share, save status).
-export default function Topbar({ title, crumbs, right }) {
+export default function Topbar({ title, crumbs, right, leading }) {
   const navigate = useNavigate()
   return (
     <header
@@ -11,6 +11,7 @@ export default function Topbar({ title, crumbs, right }) {
       style={{ borderColor: 'var(--border)' }}
     >
       <div className="flex items-center gap-2 min-w-0">
+        {leading}
         {crumbs ? (
           crumbs.map((c, i) => (
             <span key={i} className="flex items-center gap-2 min-w-0">

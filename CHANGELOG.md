@@ -5,6 +5,86 @@ All notable changes to Palma are recorded here. Versions follow
 installer — electron-updater downloads only the changed blocks against the
 previously installed version (via the `.blockmap` published with each build).
 
+## [1.4.4] — 2026-11-24 · beta
+
+### Added
+- **Breakable links.** Drag either end of a link off onto empty board and it
+  breaks. Alt-click a link to snip it, or use Break link in its toolbar.
+  Right-click an item → Break links clears every link on it. All undoable.
+- **Resizable labels.** Select a label and drag any handle to scale its text,
+  pinned at the opposite side. Right-click → Reset text size goes back to 18px.
+  Exports use the label's size.
+- **Frames resize from their edges.** A frame picked by its title chip (or any
+  multi-selection) gets handles on its own outline, not on every picture
+  inside. Dragging one scales the whole set together. Grid, Masonry and Row
+  frames re-flow to their even gap when you let go.
+- **ffmpeg ships with Palma.** Clips Chromium can't play (MPEG-TS, AC3/DTS
+  audio) are converted on the spot, with no separate install.
+
+### Changed
+- **Tools float at the bottom of the board.** The side rail is gone: Select,
+  Pan, Label, Note, Comment, Import and Tidy sit in a dock on the canvas's
+  bottom edge. The back arrow, tips and light/dark switch moved to the top bar,
+  so the canvas runs the full width.
+- **Notes are monochrome.** The ruled page is black lines on white in light
+  mode and white lines on black in dark mode, with no blue rules or pink margin.
+- **Faster pinch zoom.** Trackpad pinch is about 7× more responsive, and each
+  zoom step now costs one board render instead of two. A mouse Ctrl+wheel
+  notch is a steady ~18% step.
+
+### Fixed
+- **Export matches the board again.** Board and Frames exports now draw frames
+  (outline, wash and title chip), links in their real style (curve, elbow,
+  straight, dashes, arrows, labels), clips as their poster frame, and label
+  sizes. Frames no longer use the old Focus "zone" cards: PNG shows the chosen
+  frames as they sit on the board, and PDF gives one page per frame. Both have
+  a light/dark output theme that defaults to the app's own. Exports are named
+  after the project, and an empty export now says so instead of closing
+  silently.
+
+## [1.4.3] — 2026-11-18 · beta
+
+### Added
+- **Labels.** Double-click the board for a label: bare text with no card, like
+  a floating topic in Xmind. It sizes itself to the text; Enter finishes
+  (Shift+Enter for a new line), and an empty label removes itself. Dropping a
+  connector on empty board now grows a linked label. Notes are still on
+  right-click → Add note.
+- **Project rail.** Inside a project the sidebar becomes a narrow tool rail:
+  one arrow back to Projects, then Select, Pan, Label, Note, Comment and
+  Import (photo or video), with tips and the light/dark switch at the foot.
+- **Rearrange inside frames.** Clicking a framed item now selects just that
+  item. Drag it inside a Grid, Masonry or Row frame and the frame re-flows
+  with it in its new spot, anchored where it was. Drag it out of the frame to
+  free it, or onto another frame to move it there. The frame title chip still
+  selects and moves the whole frame.
+
+### Changed
+- **Tidy is unmissable.** A solid, labelled tile in the rail.
+- **Frames are more visible.** A stronger outline (it keeps its thickness at
+  any zoom), a deeper colour wash, and the title chip tinted in the frame's
+  colour.
+- **Frame colour picker, polished.** A proper panel: header with the current
+  hex, larger swatches with a check on the active one, and a separate Custom
+  colour row.
+- **Calmer selection handles.** They only appear on the selected item, are
+  smaller, and the connect dot sits clear of the top edge.
+- **No grain.** The paper texture is gone from the board and from PDF exports.
+- Keyboard: V select, H pan, L link mode (drag from any item to connect).
+
+### Removed
+- **Compare** (side-by-side frame view).
+- The leftover Focus board code. Old Focus data still migrates into frames.
+
+## [1.4.2] — 2026-11-18 · beta
+
+### Changed
+- **Plain canvas.** The dotted grid is gone from the board — just the paper
+  grain over a flat background, in both light and dark mode.
+- **Monochrome tool dock.** The board tools and Export no longer have a colour
+  each; icons are ink like the rest of the app, and the active tool is a solid
+  ink chip.
+
 ## [1.4.1] — 2026-11-17 · beta
 
 ### Changed

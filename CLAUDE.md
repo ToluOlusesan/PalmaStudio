@@ -40,15 +40,26 @@ CHANGELOG.md entry, then **build the installer without being asked**.
 
 - `electron/main.cjs` — main process; `preload.cjs`; `clipServer.cjs` (Palma
   Clipper receiver); `windowState.cjs`.
-- `src/modules/` — one folder per view: `dashboard`, `dumpboard` (infinite
-  canvas, primary input), `moodboard` (contains **FocusBoard**), `motionref`,
-  `scratchpad`, `library`, `trash`, `bench` (creation-bench tools).
+- **Product names** (use these in UI copy, changelog and replies): the three
+  project views are **Board**, **Storyboard** and **Notes**. Their folders keep
+  old names: `dumpboard`, `storyboard`, `scratchpad`. Focus is gone (merged
+  into Board frames in 1.4). Don't call anything "Focus" or "Dump Board".
+- `src/modules/` — one folder per view: `dashboard`, `dumpboard` (the Board:
+  infinite canvas with frames, labels, notes, comments, connectors),
+  `storyboard`, `scratchpad` (Notes), `library`, `trash`, `bench`
+  (creation-bench tools). `motionref` is unrouted.
 - `src/store/` — flat Zustand stores: `projectStore` (project index),
   `canvasStore` (live board state, not persisted directly), `sessionStore`
   (session read/write + 2s debounced autosave + synchronous `flush()`),
-  `settingsStore`, `focusStore`, `benchStore`.
-- Routing: persistent sidebar shell; routes swap the main column
-  (`/dashboard`, `/library`, `/trash`, `/project/:id/:module`).
+  `settingsStore`, `storyboardStore`, `benchStore`. `focusStore` and
+  `utils/migrateFocus.js` survive only to migrate old Focus data into frames.
+- Routing: sidebar shell for `/dashboard`, `/library`, `/trash`. Inside
+  `/project/:id/:module` there is no side column: the back arrow, tips and
+  dark-mode toggle sit in the top bar, and the Board's tools float in a dock
+  on the canvas's bottom edge (`ToolDock` in `CanvasToolbar.jsx`).
+- Exports (`utils/captureBoard.js`) draw the board as it looks — frames,
+  labels (own `fontSize`), connectors via `connectorPath.js`. Video remux uses
+  the bundled `ffmpeg-static` dependency (asar-unpacked).
 
 ## Persistence (critical invariants)
 

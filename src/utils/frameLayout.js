@@ -13,15 +13,23 @@ const median = (a) => {
   return s[Math.floor(s.length / 2)] || 0
 }
 // Reading order so re-arranging doesn't shuffle what the user already placed.
-const readingOrder = (arr) => [...arr].sort((a, b) => (Math.abs(a.y - b.y) > 40 ? a.y - b.y : a.x - b.x))
+// Compared by centre, not top-left: a wide card dragged past a narrow one has
+// visibly moved after it even while its left edge is still before the other's.
+const readingOrder = (arr) => {
+  const cx = (m) => m.x + m.width / 2
+  const cy = (m) => m.y + m.height / 2
+  return [...arr].sort((a, b) => (Math.abs(cy(a) - cy(b)) > 40 ? cy(a) - cy(b) : cx(a) - cx(b)))
+}
 // Cropped media can't be rescaled independently of its crop box; leave its size.
 const scalable = (it) => isMedia(it) && !it.crop && !it.locked
 
-export function arrangeFrame(members, mode) {
+// `origin` pins the frame's top-left (e.g. where it sat before a member was
+// dragged); by default it's the members' current top-left.
+export function arrangeFrame(members, mode, origin) {
   if (!members.length || mode === 'free') return []
   const list = readingOrder(members.filter((m) => !m.locked))
-  const x0 = Math.min(...members.map((m) => m.x))
-  const y0 = Math.min(...members.map((m) => m.y))
+  const x0 = origin?.x ?? Math.min(...members.map((m) => m.x))
+  const y0 = origin?.y ?? Math.min(...members.map((m) => m.y))
   const cols = Math.max(1, Math.round(Math.sqrt(list.length * 1.3)))
   const out = []
 

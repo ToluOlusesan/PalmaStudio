@@ -116,7 +116,7 @@ export default function CanvasVideo({ item, mediaClassName, mediaStyle }) {
       {codec !== 'ok' && (
         <div className="absolute inset-0 grid place-items-center text-center px-3 text-[12px] leading-snug" style={{ color: '#d4d4d4' }}>
           <span style={{ transform: 'scale(var(--control-inv-zoom, 1))' }}>
-            {codec === 'converting' ? 'Converting for playback…' : "This format can't play here. Install ffmpeg or convert it to MP4."}
+            {codec === 'converting' ? 'Converting for playback…' : "This clip couldn't be converted for playback. Try converting it to MP4."}
           </span>
         </div>
       )}

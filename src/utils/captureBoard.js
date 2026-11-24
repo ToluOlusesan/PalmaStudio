@@ -4,6 +4,7 @@
 // the layout for dashboard cards.
 
 import { cropSourceRect } from './cropGeometry.js'
+import { connectorGeometry, pointAt } from './connectorPath.js'
 
 const BG = '#f5f5f5'
 const MAX = 480 // longest edge of the output thumbnail
@@ -12,9 +13,14 @@ const MAX = 480 // longest edge of the output thumbnail
 // (dashboard thumbnails, board PNG/PDF exports) byte-for-byte; `dark` is opt-in
 // via the `theme` option, used by the Process Brief's dark export.
 const THEME = {
-  light: { bg: '#f5f5f5', ink: '#0a0a0a', inkSoft: 'rgba(10,10,10,0.12)', card: '#ffffff' },
-  dark: { bg: '#151515', ink: '#f4f4f4', inkSoft: 'rgba(244,244,244,0.16)', card: '#262626' },
+  light: { bg: '#f5f5f5', ink: '#0a0a0a', inkSoft: 'rgba(10,10,10,0.12)', inkMute: 'rgba(10,10,10,0.45)', card: '#ffffff', connector: 'rgba(10,10,10,0.42)' },
+  dark: { bg: '#151515', ink: '#f4f4f4', inkSoft: 'rgba(244,244,244,0.16)', inkMute: 'rgba(244,244,244,0.5)', card: '#262626', connector: 'rgba(255,255,255,0.62)' },
 }
+
+// Frame chrome, in canvas px — mirrors the board (DumpBoard's FRAME_PAD, the
+// title chip above the outline).
+const FRAME_PAD = 20
+const FRAME_TITLE = 30
 
 // Safety ceilings for the export canvas — kept under Chromium's limits so a
 // high-res export can never silently come back blank.
@@ -58,54 +64,138 @@ function drawCover(ctx, img, dx, dy, dw, dh) {
   ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh)
 }
 
-// Where the ray from an item's centre toward (tx,ty) exits its box — so
-// connectors emerge from item edges, mirroring the on-board geometry.
-function edgePoint(it, tx, ty) {
-  const cx = it.x + it.width / 2
-  const cy = it.y + it.height / 2
-  const dx = tx - cx
-  const dy = ty - cy
-  if (dx === 0 && dy === 0) return { x: cx, y: cy }
-  const sx = dx !== 0 ? it.width / 2 / Math.abs(dx) : Infinity
-  const sy = dy !== 0 ? it.height / 2 / Math.abs(dy) : Infinity
-  const s = Math.min(sx, sy)
-  return { x: cx + dx * s, y: cy + dy * s }
-}
-
-// Draw the connectors (arrows) between items onto the export canvas, edge-to-edge
-// with a filled arrowhead at the destination — matching the board's SVG.
-function drawEdges(ctx, edges, items, minX, minY, pad, scale, theme = 'light') {
+// Connectors drawn with the board's own geometry (utils/connectorPath.js) —
+// curve / elbow / straight, bend, dashes, end caps and the label pill — so an
+// export shows the links exactly as they sit on the board. `ctx` is already in
+// canvas coordinates (see renderBoard's transform), so widths are canvas px.
+function drawEdges(ctx, edges, items, theme = 'light') {
   if (!edges?.length) return
+  const pal = THEME[theme] || THEME.light
   const byId = new Map(items.map((it) => [it.id, it]))
-  const toPx = (p) => ({ x: (p.x - minX + pad) * scale, y: (p.y - minY + pad) * scale })
-  const color = theme === 'dark' ? 'rgba(244,244,244,0.5)' : 'rgba(10,10,10,0.45)'
   ctx.save()
-  ctx.strokeStyle = color
-  ctx.fillStyle = color
-  ctx.lineWidth = Math.max(1, 1.5 * scale)
+  ctx.strokeStyle = pal.connector
+  ctx.fillStyle = pal.connector
+  ctx.lineWidth = 1.5
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  const cap = (kind, tip, from) => {
+    if (!kind || kind === 'none') return
+    if (kind === 'dot') {
+      ctx.beginPath()
+      ctx.arc(tip.x, tip.y, 3, 0, Math.PI * 2)
+      ctx.fill()
+      return
+    }
+    const ang = Math.atan2(tip.y - from.y, tip.x - from.x)
+    const len = 7
+    const spread = Math.PI / 5.5
+    ctx.save()
+    ctx.setLineDash([])
+    ctx.beginPath()
+    ctx.moveTo(tip.x - len * Math.cos(ang - spread), tip.y - len * Math.sin(ang - spread))
+    ctx.lineTo(tip.x, tip.y)
+    ctx.lineTo(tip.x - len * Math.cos(ang + spread), tip.y - len * Math.sin(ang + spread))
+    ctx.stroke()
+    ctx.restore()
+  }
   for (const e of edges) {
     const a = byId.get(e.from)
     const b = byId.get(e.to)
     if (!a || !b) continue
-    const ac = { x: a.x + a.width / 2, y: a.y + a.height / 2 }
-    const bc = { x: b.x + b.width / 2, y: b.y + b.height / 2 }
-    const p1 = toPx(edgePoint(a, bc.x, bc.y))
-    const p2 = toPx(edgePoint(b, ac.x, ac.y))
-    ctx.beginPath()
-    ctx.moveTo(p1.x, p1.y)
-    ctx.lineTo(p2.x, p2.y)
-    ctx.stroke()
-    // arrowhead at p2
-    const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x)
-    const len = Math.max(6, 8 * scale)
-    const spread = Math.PI / 7
-    ctx.beginPath()
-    ctx.moveTo(p2.x, p2.y)
-    ctx.lineTo(p2.x - len * Math.cos(ang - spread), p2.y - len * Math.sin(ang - spread))
-    ctx.lineTo(p2.x - len * Math.cos(ang + spread), p2.y - len * Math.sin(ang + spread))
-    ctx.closePath()
-    ctx.fill()
+    const g = connectorGeometry(a, b, e)
+    ctx.setLineDash(e.dashed ? [6, 5] : [])
+    ctx.stroke(new Path2D(g.d))
+    const pts = g.points
+    cap(e.endCap ?? 'arrow', pts[pts.length - 1], pts[Math.max(0, pts.length - 3)])
+    cap(e.startCap, pts[0], pts[Math.min(pts.length - 1, 2)])
+    if (e.label?.trim()) {
+      const m = pointAt(pts, e.labelT ?? 0.5)
+      ctx.setLineDash([])
+      ctx.font = '11px Inter, system-ui, sans-serif'
+      const tw = Math.min(180, ctx.measureText(e.label).width + 16)
+      const th = 20
+      roundRect(ctx, m.x - tw / 2, m.y - th / 2, tw, th, 6)
+      ctx.fillStyle = pal.card
+      ctx.fill()
+      ctx.lineWidth = 0.6
+      ctx.strokeStyle = pal.inkSoft
+      ctx.stroke()
+      ctx.fillStyle = pal.ink
+      ctx.textBaseline = 'middle'
+      ctx.textAlign = 'center'
+      ctx.fillText(e.label, m.x, m.y + 0.5, tw - 12)
+      ctx.textAlign = 'left'
+      ctx.lineWidth = 1.5
+      ctx.strokeStyle = pal.connector
+      ctx.fillStyle = pal.connector
+    }
   }
+  ctx.restore()
+}
+
+// Frame boxes (canvas coords) for the frames that have a member in `items`,
+// measured over ALL their members so a frame is never drawn cut short.
+function frameBoxes(items, allItems = items) {
+  const ids = new Set(items.map((it) => it.groupId).filter(Boolean))
+  const m = new Map()
+  for (const it of allItems) {
+    if (!it.groupId || !ids.has(it.groupId) || it.placeholder) continue
+    const g = m.get(it.groupId)
+    if (g) {
+      g.minX = Math.min(g.minX, it.x)
+      g.minY = Math.min(g.minY, it.y)
+      g.maxX = Math.max(g.maxX, it.x + it.width)
+      g.maxY = Math.max(g.maxY, it.y + it.height)
+      g.count++
+    } else {
+      m.set(it.groupId, { id: it.groupId, minX: it.x, minY: it.y, maxX: it.x + it.width, maxY: it.y + it.height, color: it.groupColor || '#8a8a8a', name: it.groupName || '', count: 1 })
+    }
+  }
+  return [...m.values()]
+}
+
+// A frame as the board paints it: a colour wash, an outline in the frame
+// colour, and the tinted title chip (dot, name, member count) above it.
+function drawFrame(ctx, f, theme = 'light') {
+  const pal = THEME[theme] || THEME.light
+  const x = f.minX - FRAME_PAD
+  const y = f.minY - FRAME_PAD
+  const w = f.maxX - f.minX + FRAME_PAD * 2
+  const h = f.maxY - f.minY + FRAME_PAD * 2
+  ctx.save()
+  roundRect(ctx, x, y, w, h, 16)
+  ctx.globalAlpha = 0.09
+  ctx.fillStyle = f.color
+  ctx.fill()
+  ctx.globalAlpha = 0.75
+  ctx.lineWidth = 1.5
+  ctx.strokeStyle = f.color
+  ctx.stroke()
+  // Title chip
+  ctx.globalAlpha = 1
+  ctx.font = '500 12px Inter, system-ui, sans-serif'
+  const name = f.name || 'Untitled frame'
+  const nameW = Math.min(200, ctx.measureText(name).width)
+  ctx.font = '12px Inter, system-ui, sans-serif'
+  const countW = ctx.measureText(String(f.count)).width
+  const cw = 6 + 12 + 6 + nameW + 6 + countW + 8
+  const cy = y - 6 - 24
+  roundRect(ctx, x, cy, cw, 24, 6)
+  ctx.globalAlpha = 0.16
+  ctx.fillStyle = f.color
+  ctx.fill()
+  ctx.globalAlpha = 1
+  ctx.beginPath()
+  ctx.arc(x + 6 + 6, cy + 12, 6, 0, Math.PI * 2)
+  ctx.fillStyle = f.color
+  ctx.fill()
+  ctx.textBaseline = 'middle'
+  ctx.font = '500 12px Inter, system-ui, sans-serif'
+  ctx.fillStyle = f.name ? pal.ink : pal.inkMute
+  ctx.fillText(name, x + 24, cy + 12.5, 200)
+  ctx.font = '12px Inter, system-ui, sans-serif'
+  ctx.fillStyle = pal.inkMute
+  ctx.fillText(String(f.count), x + 24 + nameW + 6, cy + 12.5)
   ctx.restore()
 }
 
@@ -145,7 +235,7 @@ function wrapText(ctx, text, maxWidth) {
 
 // Draw a note / comment as a text card. Comments always render expanded (their
 // stored width/height is the expanded size) and carry a small accent dot.
-function drawTextCard(ctx, it, x, y, w, h, scale, theme = 'light') {
+function drawTextCard(ctx, it, x, y, w, h, scale = 1, theme = 'light') {
   const pal = THEME[theme] || THEME.light
   const isComment = it.type === 'comment'
   // A note drawn on its own paper tint (a light sticky wash, unaffected by
@@ -183,6 +273,47 @@ function drawTextCard(ctx, it, x, y, w, h, scale, theme = 'light') {
   }
 }
 
+// A label is bare text — no card — in the theme ink, matching LabelItem: its
+// own type size (18px by default), weight 500, 1.35 line height, and the
+// 0.45em × 0.22em inset.
+function drawLabel(ctx, it, x, y, scale = 1, theme = 'light') {
+  const pal = THEME[theme] || THEME.light
+  const fontPx = (it.fontSize || 18) * scale
+  ctx.font = `500 ${fontPx}px Inter, system-ui, sans-serif`
+  ctx.textBaseline = 'top'
+  ctx.fillStyle = pal.ink
+  const lh = fontPx * 1.35
+  String(it.content || '').split('\n').forEach((ln, i) => {
+    ctx.fillText(ln, x + 0.45 * fontPx, y + 0.22 * fontPx + (lh - fontPx) / 2 + i * lh)
+  })
+}
+
+// A clip shows its poster frame (cover-cropped like the card), with a small
+// play badge so it still reads as video; no poster → a dark card with the badge.
+function drawVideo(ctx, img, it, x, y, w, h) {
+  if (img) drawItemImage(ctx, img, it, x, y, w, h)
+  else {
+    ctx.fillStyle = '#1c1c1c'
+    ctx.fillRect(x, y, w, h)
+  }
+  const r = Math.max(8, Math.min(16, Math.min(w, h) * 0.09))
+  const cx = x + w / 2
+  const cy = y + h / 2
+  ctx.save()
+  ctx.fillStyle = 'rgba(10,10,10,0.55)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#f5f5f5'
+  ctx.beginPath()
+  ctx.moveTo(cx - r * 0.3, cy - r * 0.45)
+  ctx.lineTo(cx + r * 0.5, cy)
+  ctx.lineTo(cx - r * 0.3, cy + r * 0.45)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
 // The Palma mark (the brand island), kept in sync with components/Logo.jsx.
 // viewBox 0 0 1072.85 860.96. We rasterise it from an inline SVG data URL so it
 // can be drawn onto the export canvas.
@@ -205,8 +336,8 @@ export function logoDataUrl(fill) {
 // Stamp the Palma mark in the bottom-left corner — used on exports only. Brand
 // rule: the logo is never recoloured/skewed/shadowed, so we use the sanctioned
 // light-mode ink and a gentle overall opacity for a quiet mark.
-async function drawWatermark(ctx, cw, ch) {
-  const img = await loadImage(logoDataUrl('#0a0a0a'))
+async function drawWatermark(ctx, cw, ch, theme = 'light') {
+  const img = await loadImage(logoDataUrl(theme === 'dark' ? '#f4f4f4' : '#0a0a0a'))
   if (!img) return
   const h = Math.max(16, Math.round(Math.min(cw, ch) * 0.05))
   const w = Math.round(h * (LOGO_VIEWBOX.w / LOGO_VIEWBOX.h))
@@ -233,6 +364,8 @@ export async function renderBoard(
     edges = [],
     theme = 'light',
     transparent = false,
+    frames = false,
+    allItems = items,
   } = {}
 ) {
   const pal = THEME[theme] || THEME.light
@@ -240,8 +373,9 @@ export async function renderBoard(
     .filter(
       (it) =>
         (it.type === 'image' && it.src && !it.missing) ||
+        (includeText && it.type === 'video' && !it.missing) ||
         (includeText &&
-          (it.type === 'note' || it.type === 'comment') &&
+          (it.type === 'note' || it.type === 'comment' || it.type === 'label') &&
           String(it.content || '').trim())
     )
     // comments (annotations) draw last so they sit on top, like on the board
@@ -262,6 +396,14 @@ export async function renderBoard(
     minY = Math.min(minY, it.y)
     maxX = Math.max(maxX, it.x + it.width)
     maxY = Math.max(maxY, it.y + it.height)
+  }
+  // Frames grow the box by their padding, plus the title chip above.
+  const boxes = frames ? frameBoxes(drawable, allItems) : []
+  for (const f of boxes) {
+    minX = Math.min(minX, f.minX - FRAME_PAD)
+    minY = Math.min(minY, f.minY - FRAME_PAD - FRAME_TITLE)
+    maxX = Math.max(maxX, f.maxX + FRAME_PAD)
+    maxY = Math.max(maxY, f.maxY + FRAME_PAD)
   }
   const pad = 24
   const bw = maxX - minX + pad * 2
@@ -299,34 +441,57 @@ export async function renderBoard(
     }
   }
 
+  // Everything below draws in canvas coordinates: one transform maps the
+  // board onto the export, so the chrome keeps the board's proportions.
+  ctx.save()
+  ctx.translate((pad - minX) * scale, (pad - minY) * scale)
+  ctx.scale(scale, scale)
+
+  for (const f of boxes) drawFrame(ctx, f, theme)
+
+  // Connectors sit under the cards, as on the board (the SVG layer is painted
+  // behind the items). Only edges between items that actually rendered —
+  // otherwise a link to a non-drawn endpoint (an empty note, a missing image)
+  // leaves a line dangling to nothing.
+  drawEdges(ctx, edges, drawable, theme)
+
   let drawnImages = 0
   for (const it of drawable) {
-    const dx = (it.x - minX + pad) * scale
-    const dy = (it.y - minY + pad) * scale
-    const dw = it.width * scale
-    const dh = it.height * scale
+    const { x, y, width: w, height: h } = it
     if (it.type === 'image') {
       const img = await loadImage(it.src)
       if (!img) continue
       try {
-        drawItemImage(ctx, img, it, dx, dy, dw, dh)
+        ctx.save()
+        roundRect(ctx, x, y, w, h, 6)
+        ctx.clip()
+        drawItemImage(ctx, img, it, x, y, w, h)
+        ctx.restore()
         drawnImages += 1
       } catch {
+        ctx.restore()
         /* tainted (cross-origin) image — skip it */
       }
+    } else if (it.type === 'video') {
+      const img = it.poster ? await loadImage(it.poster) : null
+      ctx.save()
+      roundRect(ctx, x, y, w, h, 6)
+      ctx.clip()
+      try {
+        drawVideo(ctx, img, it, x, y, w, h)
+      } catch {
+        drawVideo(ctx, null, it, x, y, w, h)
+      }
+      ctx.restore()
+    } else if (it.type === 'label') {
+      drawLabel(ctx, it, x, y, 1, theme)
     } else {
-      drawTextCard(ctx, it, dx, dy, dw, dh, scale, theme)
+      drawTextCard(ctx, it, x, y, w, h, 1, theme)
     }
   }
+  ctx.restore()
 
-  // Connectors on top of content so the arrows read clearly (lines run
-  // edge-to-edge, so they never cover an item's interior). Only draw an edge
-  // between items that actually rendered — otherwise a connector to a
-  // non-drawn endpoint (an empty note/comment, or a missing image) leaves a
-  // line dangling to nothing.
-  drawEdges(ctx, edges, drawable, minX, minY, pad, scale, theme)
-
-  if (watermark) await drawWatermark(ctx, cw, ch)
+  if (watermark) await drawWatermark(ctx, cw, ch, theme)
 
   // A missing/offline source must not replace a project's last good cover with
   // an apparently empty thumbnail during a background refresh.
@@ -345,40 +510,92 @@ export async function renderBoard(
 export const captureBoard = (items = []) =>
   renderBoard(items, { max: MAX, mime: 'image/webp', quality: 0.76, transparent: true })
 
-// Lossless PNG for "Export board" — includes notes + comments and the connector
-// arrows between items. `scale` (1 or 2) is the resolution multiplier: 2× yields
-// a crisper, larger file; 1× keeps it small. Detail is still bounded by each
-// source image's native pixels.
-export const exportBoardImage = (items = [], edges = [], scale = 2) =>
+// Lossless PNG for "Export board" — the board as it looks: frames, labels,
+// notes, comments, clips (poster frame) and the links between them. `scale`
+// (1 or 2) is the resolution multiplier: 2× yields a crisper, larger file; 1×
+// keeps it small. Detail is still bounded by each source image's native pixels.
+export const exportBoardImage = (items = [], edges = [], scale = 2, { theme = 'light' } = {}) =>
   renderBoard(items, {
     max: scale >= 2 ? 5000 : 2500,
     mime: 'image/png',
     maxScale: scale,
     includeText: true,
     watermark: true,
+    frames: true,
     edges,
+    theme,
   })
 
-// PDF: render the board to a JPEG and wrap it in a single PDF page sized exactly
-// to the image. JPEG (not PNG) keeps the file an order of magnitude smaller —
-// a board PDF should be a few MB, not 40+. Returns a data: URI, or null.
-export async function boardToPdfDataUri(items = [], edges = [], scale = 2) {
-  const jpeg = await renderBoard(items, {
-    max: scale >= 2 ? 6000 : 3000,
-    mime: 'image/jpeg',
-    quality: 0.9,
+// Wrap JPEG renders into a PDF, one page per image, each page sized exactly to
+// its image. JPEG (not PNG) keeps the file an order of magnitude smaller — a
+// board PDF should be a few MB, not 40+. Returns a data: URI, or null.
+async function jpegsToPdf(jpegs) {
+  const pages = []
+  for (const jpeg of jpegs) {
+    if (!jpeg) continue
+    const img = await loadImage(jpeg)
+    if (img) pages.push({ jpeg, w: img.naturalWidth || 1, h: img.naturalHeight || 1 })
+  }
+  if (!pages.length) return null
+  const { jsPDF } = await import('jspdf') // lazy — only when exporting a PDF
+  const orient = (p) => (p.w >= p.h ? 'landscape' : 'portrait')
+  const pdf = new jsPDF({ orientation: orient(pages[0]), unit: 'px', format: [pages[0].w, pages[0].h] })
+  pages.forEach((p, i) => {
+    if (i) pdf.addPage([p.w, p.h], orient(p))
+    pdf.addImage(p.jpeg, 'JPEG', 0, 0, p.w, p.h)
+  })
+  return pdf.output('datauristring')
+}
+
+const jpegOpts = (scale, theme, edges) => ({
+  max: scale >= 2 ? 6000 : 3000,
+  mime: 'image/jpeg',
+  quality: 0.9,
+  maxScale: scale,
+  includeText: true,
+  watermark: true,
+  frames: true,
+  edges,
+  theme,
+})
+
+// PDF of the whole board on one page.
+export async function boardToPdfDataUri(items = [], edges = [], scale = 2, { theme = 'light' } = {}) {
+  return jpegsToPdf([await renderBoard(items, jpegOpts(scale, theme, edges))])
+}
+
+// The members of the given frames (plus the links between them), ready for
+// renderBoard. One frame → just that frame; several → those frames where they
+// sit on the board, everything else left out.
+export function frameMembers(items = [], edges = [], frameIds = []) {
+  const ids = new Set(frameIds)
+  const members = items.filter((it) => it.groupId && ids.has(it.groupId))
+  const inSet = new Set(members.map((it) => it.id))
+  return { items: members, edges: edges.filter((e) => inSet.has(e.from) && inSet.has(e.to)) }
+}
+
+// Frames as a PNG: the chosen frames drawn as they look on the board.
+export function exportFramesImage(items = [], edges = [], frameIds = [], scale = 2, { theme = 'light' } = {}) {
+  const sub = frameMembers(items, edges, frameIds)
+  return renderBoard(sub.items, {
+    max: scale >= 2 ? 5000 : 2500,
+    mime: 'image/png',
     maxScale: scale,
     includeText: true,
     watermark: true,
-    edges,
+    frames: true,
+    edges: sub.edges,
+    theme,
+    allItems: items,
   })
-  if (!jpeg) return null
-  const img = await loadImage(jpeg)
-  if (!img) return null
-  const w = img.naturalWidth || 1
-  const h = img.naturalHeight || 1
-  const { jsPDF } = await import('jspdf') // lazy — only when exporting a PDF
-  const pdf = new jsPDF({ orientation: w >= h ? 'landscape' : 'portrait', unit: 'px', format: [w, h] })
-  pdf.addImage(jpeg, 'JPEG', 0, 0, w, h)
-  return pdf.output('datauristring')
+}
+
+// Frames as a PDF: one page per frame, each the frame as it looks on the board.
+export async function framesToPdfDataUri(items = [], edges = [], frameIds = [], scale = 2, { theme = 'light' } = {}) {
+  const jpegs = []
+  for (const id of frameIds) {
+    const sub = frameMembers(items, edges, [id])
+    jpegs.push(await renderBoard(sub.items, { ...jpegOpts(scale, theme, sub.edges), allItems: items }))
+  }
+  return jpegsToPdf(jpegs)
 }

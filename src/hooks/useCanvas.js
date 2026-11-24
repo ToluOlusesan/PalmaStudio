@@ -130,8 +130,7 @@ export function useCanvas() {
       const next = clamp(nextZoom, ZOOM_MIN, ZOOM_MAX)
       const wx = (sx - panX) / zoom
       const wy = (sy - panY) / zoom
-      setPan(sx - wx * next, sy - wy * next)
-      setZoom(next)
+      useCanvasStore.getState().setView(sx - wx * next, sy - wy * next, next)
     }
 
     const onWheel = (e) => {
@@ -157,7 +156,13 @@ export function useCanvas() {
         // zoomToAt), never the canvas origin.
         const { zoom } = useCanvasStore.getState()
         const px = e.deltaMode === 0 ? e.deltaY : e.deltaY * 16 // line-mode fallback
-        return zoomToAt(zoom * Math.exp(-px * 0.0015), e.clientX, e.clientY)
+        // A trackpad pinch arrives as a stream of small (often fractional)
+        // deltas; a mouse Ctrl+wheel notch is ~100px. A steep rate makes the
+        // pinch feel direct (close to Figma's), and capping each event's step
+        // keeps a mouse notch (or a fast pinch burst) to one even ~18% jump —
+        // one continuous curve, so a bigger gesture never zooms less.
+        const step = Math.sign(px) * Math.min(Math.abs(px) * 0.011, 0.18)
+        return zoomToAt(zoom * Math.exp(-step), e.clientX, e.clientY)
       }
       // scroll = pan; Shift turns a vertical mouse wheel into horizontal scroll
       let dx = e.deltaX

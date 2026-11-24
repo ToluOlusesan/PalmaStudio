@@ -1,9 +1,10 @@
-import { memo, useState, useEffect, useRef } from 'react'
+import { memo, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { ImageBroken, ChatCircle, Minus, Lock, LinkSimple } from '@phosphor-icons/react'
 import { useCanvasStore } from '../../store/canvasStore.js'
 import { snapToGrid, loadImageSize } from '../../utils/canvasUtils.js'
 import { isGifItem } from '../../utils/pathUtils.js'
 import { hasCrop, resolveCrop, clampCrop, scaleCrop, cropStyle } from '../../utils/cropGeometry.js'
+import { MIN_W, MIN_H, LABEL_FS, LABEL_FS_MIN, LABEL_FS_MAX, batchMinScale, scaleBatch } from '../../utils/scaleItems.js'
 import { openExternalUrl, toAssetUrl } from '../../utils/platform.js'
 import Badge from '../../components/Badge.jsx'
 import CanvasVideo from './CanvasVideo.jsx'
@@ -11,8 +12,6 @@ import CanvasGif from './CanvasGif.jsx'
 
 const TIDY_EASE = 'cubic-bezier(0.25, 0.46, 0.45, 0.94)'
 const PIN = 30 // collapsed-comment pin size
-const MIN_W = 60
-const MIN_H = 48
 
 // Handle placement. Each sits half in / half out of the card edge so it can be
 // grabbed from either side of the boundary.
@@ -27,7 +26,8 @@ const SIDES = [
   { dir: 'e', left: '100%', top: '50%' },
 ]
 
-// A single absolutely-positioned canvas item (image / video / note / comment).
+// A single absolutely-positioned canvas item (image / video / note / comment /
+// label).
 // Drag moves it (screen delta ÷ zoom); the corner and side handles resize it,
 // each pinning the side opposite itself. While the
 // canvas is in pan mode the item yields so the canvas can pan. `animating`
@@ -51,7 +51,11 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
   useEffect(() => {
     if (item.autoEdit) updateItem(item.id, { autoEdit: undefined })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  const [sizing, setSizing] = useState(null) // 'scale' | 'crop' | 'free' — live badge
+  const [sizing, setSizing] = useState(null) // 'scale' | 'crop' | 'free' | 'type' — live badge
+  // Part of a multi-selection: the selection box owns the handles then (drawn
+  // by the board around the whole set / frame), so the cards don't each grow
+  // their own. A boolean selector, so only a change in that state re-renders.
+  const inMulti = useCanvasStore((s) => selected && s.selectedIds.length > 1)
   const rootRef = useRef(null)
 
   const isMedia = item.type === 'image' || item.type === 'video'
@@ -85,6 +89,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
   }
 
   const isComment = item.type === 'comment'
+  const isLabel = item.type === 'label'
   const collapsed = isComment && item.collapsed
   const boxW = collapsed ? PIN : item.width
   const boxH = collapsed ? PIN : item.height
@@ -105,13 +110,24 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
   const startDrag = (e) => {
     if (panMode || e.button !== 0 || editing) return
     e.stopPropagation()
+    // A stray document selection that spans cards (left by a double-click or a
+    // triple-click somewhere) turns this press into a native HTML drag of the
+    // selection, which then swallows the mouseup and leaves the card stuck to
+    // the pointer. Clear it before the drag starts.
+    if (!e.target.closest?.('textarea, input, [contenteditable="true"]')) window.getSelection()?.removeAllRanges()
     const store = useCanvasStore.getState()
 
     // Selection: shift toggles; clicking an unselected item selects just it.
     // Clicking an item that's already part of a multi-selection keeps the whole
     // group so the drag moves them together.
+    // Exception: pressing a member while its whole frame is selected (from the
+    // title chip) narrows to that member — content drags move content, the
+    // title moves the frame.
+    const wholeFrame = item.groupId &&
+      store.items.filter((it) => it.groupId === item.groupId).every((it) => store.selectedIds.includes(it.id)) &&
+      store.selectedIds.every((sid) => store.items.find((it) => it.id === sid)?.groupId === item.groupId)
     if (e.shiftKey) select(item.id, true)
-    else if (!store.selectedIds.includes(item.id)) select(item.id, false)
+    else if (!store.selectedIds.includes(item.id) || (wholeFrame && store.selectedIds.length > 1)) select(item.id, false)
 
     // Locked items can be selected (to unlock) but never dragged.
     if (item.locked) return
@@ -150,6 +166,9 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
     )
     setDragging(true)
 
+    // Pre-drag positions: frames are judged by the shape they had before the
+    // drag (see groupBoxes in canvasStore).
+    const from = Object.fromEntries([...starts].map(([id, p]) => [id, p]))
     let moved = false
     let raf = 0
     let lastEv = null
@@ -166,20 +185,22 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
           return { id, x: Math.round(st.x + dx), y: Math.round(st.y + dy) }
         })
       )
-      // Live drop-target highlight: which existing group the grabbed item is over.
+      // Live drop-target highlight: the frame the grabbed item is over —
+      // including its own, measured without the dragged items, so you can see
+      // whether a drop keeps it in (and reorders) or takes it out.
       if (item.type !== 'comment') {
         const st = starts.get(item.id)
         const cx = Math.round(st.x + dx) + item.width / 2
         const cy = Math.round(st.y + dy) + item.height / 2
         const store = useCanvasStore.getState()
-        store.setDropTarget(store.groupAt(cx, cy, item.groupId))
+        store.setDropTarget(store.groupAt(cx, cy, null, from))
       }
     }
     const move = (ev) => {
       if (!moved && (Math.abs(ev.clientX - e.clientX) > 2 || Math.abs(ev.clientY - e.clientY) > 2)) {
         moved = true
         useCanvasStore.getState().pushHistory() // one undo entry for the whole drag
-        useCanvasStore.getState().setDraggingItems(true) // hide overlays during drag
+        useCanvasStore.getState().setDraggingItems(true, from) // hide overlays during drag
       }
       if (!moved) return
       lastEv = ev
@@ -219,22 +240,48 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
             updateItem(item.id, { anchorId: over ? over.id : null })
           }
         } else {
-          // Drop-into-group: if the grabbed item landed over another group's
-          // frame, add the whole dragged set (sans comments) to that group. Rides
-          // on the drag's single undo entry. Dragging one group onto another
-          // merges them; dropping a lone item adds it.
-          const after = useCanvasStore.getState().items
+          // Where the grabbed item landed, judged against each frame's shape
+          // before the drag (all of this rides on the drag's single undo entry):
+          //  · over another frame → the dragged set joins it (one frame dropped
+          //    on another merges them);
+          //  · back inside its own frame → it stays; a laid-out frame (grid /
+          //    masonry / row) re-flows with it in its new place, so dragging a
+          //    member is how you reorder;
+          //  · outside its own frame → the dragged members leave it, and a
+          //    laid-out frame closes the gap.
+          // Re-flows are applied right here, not a frame later, so an immediate
+          // Ctrl Z can't race them; `gliding` arms the board's transition in
+          // the same render so they still animate.
+          const store = useCanvasStore.getState()
+          const after = store.items
           const me = after.find((i) => i.id === item.id)
           if (me) {
             const cx = me.x + me.width / 2
             const cy = me.y + me.height / 2
-            const target = useCanvasStore.getState().groupAt(cx, cy, me.groupId)
-            if (target) {
-              const joinIds = ids.filter((id) => {
-                const it = after.find((i) => i.id === id)
-                return it && it.type !== 'comment'
+            const target = store.groupAt(cx, cy, null, from)
+            const movable = ids.filter((id) => after.find((i) => i.id === id)?.type !== 'comment')
+            const gid = me.groupId
+            const layout = me.groupLayout && me.groupLayout !== 'free'
+            const othersStay = gid && after.some((i) => i.groupId === gid && !from[i.id])
+            // The frame's pre-drag top-left, so a re-flow never slides it.
+            const pre = gid ? after.filter((i) => i.groupId === gid).map((i) => from[i.id] || i) : []
+            const origin = pre.length ? { x: Math.min(...pre.map((p) => p.x)), y: Math.min(...pre.map((p) => p.y)) } : null
+            const reflow = (fn) => {
+              store.setGliding(true)
+              fn()
+              setTimeout(() => useCanvasStore.getState().setGliding(false), 380)
+            }
+            if (target && target !== gid) {
+              store.addToGroup(movable, target)
+            } else if (gid && othersStay && target !== gid) {
+              const leaving = movable.filter((id) => after.find((i) => i.id === id)?.groupId === gid)
+              if (layout) reflow(() => {
+                store.releaseFromGroup(leaving)
+                store.arrangeGroup(gid, origin)
               })
-              useCanvasStore.getState().addToGroup(joinIds, target)
+              else store.releaseFromGroup(leaving)
+            } else if (gid && target === gid && layout) {
+              reflow(() => store.arrangeGroup(gid, origin))
             }
           }
         }
@@ -307,7 +354,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
       const centerY = (top + bottom) / 2
       const groupWidth = right - left
       const groupHeight = bottom - top
-      const minScale = Math.max(...batch.map((it) => Math.max(MIN_W / it.width, MIN_H / it.height)))
+      const minScale = batchMinScale(batch)
       const { zoom } = store
       const startX = e.clientX
       const startY = e.clientY
@@ -334,14 +381,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
             : dx / groupWidth
           : dy / groupHeight
         const k = Math.max(minScale, 1 + scaleDelta)
-        useCanvasStore.getState().updateItems(batch.map((it) => ({
-          id: it.id,
-          x: Math.round(anchorX + (it.x - anchorX) * k),
-          y: Math.round(anchorY + (it.y - anchorY) * k),
-          width: Math.max(MIN_W, Math.round(it.width * k)),
-          height: Math.max(MIN_H, Math.round(it.height * k)),
-          ...(hasCrop(it) ? { crop: scaleCrop(it.crop, k) } : {}),
-        })))
+        useCanvasStore.getState().updateItems(scaleBatch(batch, k, anchorX, anchorY))
       }
       const up = () => {
         setSizing(null)
@@ -354,6 +394,57 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
     }
     bringToFront(item.id)
     const { zoom } = useCanvasStore.getState()
+    // A label resizes by its type size: any handle scales the text (the box is
+    // re-measured from it), pinned at the side opposite the handle.
+    if (isLabel) {
+      const fs0 = item.fontSize || LABEL_FS
+      const sx = e.clientX
+      const sy = e.clientY
+      const w0 = item.width
+      const h0 = item.height
+      const x0 = item.x
+      const y0 = item.y
+      const N = dir.includes('n')
+      const S = dir.includes('s')
+      const W = dir.includes('w')
+      const E = dir.includes('e')
+      setSizing('type')
+      let pushed = false
+      const move = (ev) => {
+        if (!pushed) {
+          pushed = true
+          useCanvasStore.getState().pushHistory()
+        }
+        const rawX = (ev.clientX - sx) / zoom
+        const rawY = (ev.clientY - sy) / zoom
+        const dx = E ? rawX : W ? -rawX : 0
+        const dy = S ? rawY : N ? -rawY : 0
+        const k = E || W
+          ? N || S
+            ? 1 + (dx * w0 + dy * h0) / (w0 * w0 + h0 * h0)
+            : 1 + dx / w0
+          : 1 + dy / h0
+        const fontSize = Math.round(Math.max(LABEL_FS_MIN, Math.min(LABEL_FS_MAX, fs0 * k)))
+        const kk = fontSize / fs0
+        const width = Math.round(w0 * kk)
+        const height = Math.round(h0 * kk)
+        updateItem(item.id, {
+          fontSize,
+          width,
+          height,
+          x: Math.round(W ? x0 + (w0 - width) : E ? x0 : x0 + (w0 - width) / 2),
+          y: Math.round(N ? y0 + (h0 - height) : S ? y0 : y0 + (h0 - height) / 2),
+        })
+      }
+      const up = () => {
+        setSizing(null)
+        window.removeEventListener('mousemove', move)
+        window.removeEventListener('mouseup', up)
+      }
+      window.addEventListener('mousemove', move)
+      window.addEventListener('mouseup', up)
+      return
+    }
     const nat = isMedia ? naturalSize() : null
     const crop = nat ? resolveCrop(item, nat.w, nat.h) : null
     // Crop needs the picture's real dimensions; without them (still decoding)
@@ -504,13 +595,11 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
         .sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0))[0]
       if (hit) useCanvasStore.getState().addEdge(fromId, hit.id)
       else if (Math.hypot(p.x - p0.x, p.y - p0.y) * useCanvasStore.getState().zoom > 40) {
-        // Dropped on empty board: grow a connected note there (Xmind-style),
-        // already in edit mode. One undo step for note + link.
+        // Dropped on empty board: grow a connected label there (Xmind-style),
+        // already in edit mode. One undo step for label + link.
         const st = useCanvasStore.getState()
-        const w = 200
-        const h = 120
-        const noteId = st.addItem({ type: 'note', content: '', x: Math.round(p.x - w / 2), y: Math.round(p.y - h / 2), width: w, height: h, autoEdit: true })
-        st.addEdge(fromId, noteId, { history: false })
+        const labelId = st.addItem({ type: 'label', content: '', x: Math.round(p.x - 40), y: Math.round(p.y - 17), width: 80, height: 34, autoEdit: true })
+        st.addEdge(fromId, labelId, { history: false })
       }
       setLinking(null)
     }
@@ -528,6 +617,8 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
   const batchSelected = selected && useCanvasStore.getState().selectedIds.length > 1
   const resizeHint = batchSelected
     ? 'Drag to scale selected items together'
+    : isLabel
+    ? 'Drag to resize the text'
     : isMedia
     ? 'Drag to scale · Ctrl-drag to crop · Shift-drag to stretch'
     : 'Drag to resize'
@@ -538,6 +629,9 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
       role="group"
       tabIndex={0}
       onMouseDown={startDrag}
+      // Cards move with the board's own drag; a native HTML drag of a card is
+      // never wanted (it would swallow the mouseup mid-move).
+      onDragStart={(e) => e.preventDefault()}
       onMouseEnter={() => useCanvasStore.getState().setHoverItem(item.id)}
       onMouseLeave={() => useCanvasStore.getState().setHoverItem(null)}
       onContextMenu={(e) => {
@@ -572,18 +666,18 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
           e.stopPropagation()
           onOpenMedia?.(item)
         }}
-        className={`card-in w-full h-full overflow-hidden relative ${item.placeholder ? '' : 'bg-surface-2'} ${
-          selected || dragging || item.placeholder ? '' : 'card-rest'
+        className={`card-in w-full h-full relative ${isLabel ? 'overflow-visible' : 'overflow-hidden'} ${item.placeholder || isLabel ? '' : 'bg-surface-2'} ${
+          selected || dragging || item.placeholder ? '' : isLabel ? 'label-rest' : 'card-rest'
         } ${collapsed ? 'rounded-full' : 'rounded-[6px]'}`}
         style={{
-          border: item.placeholder ? 'none' : '0.5px solid var(--border-2)',
+          border: item.placeholder || isLabel ? 'none' : '0.5px solid var(--border-2)',
           // Selected/dragging take an explicit shadow (ring + lift). At rest the
           // `card-rest` class owns the shadow so it can lift smoothly on hover.
           ...(selected || dragging
             ? {
                 boxShadow:
                   (selected ? '0 0 0 1.5px var(--accent), ' : '') +
-                  (dragging ? 'var(--shadow-lifted)' : 'var(--shadow-soft)'),
+                  (isLabel ? '0 0 0 0 transparent' : dragging ? 'var(--shadow-lifted)' : 'var(--shadow-soft)'),
               }
             : {}),
         }}
@@ -603,6 +697,8 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
           />
         ) : item.type === 'video' ? (
           <CanvasVideo item={item} mediaClassName={mediaClassName} mediaStyle={mediaStyle} />
+        ) : isLabel ? (
+          <LabelItem item={item} editing={editing} setEditing={setEditing} updateItem={updateItem} />
         ) : item.type === 'comment' ? (
           <CommentItem
             item={item}
@@ -653,23 +749,24 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
         </button>
       )}
 
-      {/* Resize handles (not on a collapsed comment pin, not when locked).
-          Four corners plus a bar on each side: the side handles are what let you
-          size a card against whatever sits next to it, since each handle pins the
-          opposite side. Top and bottom centre are deliberately left free — the
-          connector dot lives at one, and
-          both edges are still reachable from the corners. */}
-      {!panMode && !collapsed && !item.locked && (
+      {/* Resize handles — only on a selected item (showing them on hover put
+          chrome on every card you passed), never on a collapsed comment pin, a
+          locked item, or a card inside a multi-selection (the selection box
+          has its own). On a label they scale the type. Four corners plus a bar
+          on each side: each pins the side opposite it. The visible mark is
+          small and sits just outside the card edge; the hit area around it is
+          larger than it looks. */}
+      {!panMode && selected && !inMulti && !collapsed && !item.locked && !(isLabel && editing) && (
         <>
           {CORNERS.map(({ dir, left, top, cursor }) => (
             <div
               key={dir}
               onMouseDown={(e) => startResize(e, dir)}
               title={resizeHint}
-              className={`absolute z-20 w-6 h-6 grid place-items-center transition-opacity ${selected ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'}`}
+              className="absolute z-20 w-5 h-5 grid place-items-center"
               style={{ left, top, transform: 'scale(var(--control-inv-zoom, 1)) translate(-50%, -50%)', transformOrigin: 'top left', cursor }}
             >
-              <span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: 'var(--accent)', border: '1px solid var(--bg)', boxShadow: '0 1px 3px rgba(0,0,0,0.22)' }} />
+              <span className="w-2 h-2 rounded-[2px]" style={{ background: 'var(--bg)', border: '1.5px solid var(--accent)', boxShadow: '0 1px 2px rgba(0,0,0,0.18)' }} />
             </div>
           ))}
           {SIDES.map(({ dir, left, top }) => (
@@ -677,10 +774,10 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
               key={dir}
               onMouseDown={(e) => startResize(e, dir)}
               title={resizeHint}
-              className={`absolute z-20 w-6 h-7 grid place-items-center transition-opacity ${selected ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'}`}
+              className="absolute z-20 w-4 h-7 grid place-items-center"
               style={{ left, top, transform: 'scale(var(--control-inv-zoom, 1)) translate(-50%, -50%)', transformOrigin: 'top left', cursor: 'ew-resize' }}
             >
-              <span className="w-1.5 h-4 rounded-full" style={{ background: 'var(--accent)', border: '1px solid var(--bg)', boxShadow: '0 1px 3px rgba(0,0,0,0.22)' }} />
+              <span className="w-[5px] h-3.5 rounded-full" style={{ background: 'var(--bg)', border: '1.5px solid var(--accent)', boxShadow: '0 1px 2px rgba(0,0,0,0.18)' }} />
             </div>
           ))}
         </>
@@ -699,7 +796,9 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
             transformOrigin: 'bottom center',
           }}
         >
-          {sizing === 'crop'
+          {sizing === 'type'
+            ? `Text · ${item.fontSize || LABEL_FS}px`
+            : sizing === 'crop'
             ? `Crop · ${Math.round(item.width)} × ${Math.round(item.height)}`
             : sizing === 'scale'
               ? `Scale · ${Math.round(item.width)} × ${Math.round(item.height)}`
@@ -707,15 +806,19 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
         </div>
       )}
 
-      {/* link handle — drag to connect to another item. Filled accent dot with a
-          ring at the top edge, distinct from the resize square. Not on comments. */}
+      {/* Link handle — drag to connect to another item. A ringed dot lifted
+          clear of the top edge so it doesn't crowd the corner handles or the
+          selection ring; counter-scaled like the rest of the card chrome. Not
+          on comments. */}
       {!panMode && !collapsed && !item.locked && !isComment && (
         <div
           onMouseDown={startLink}
           title="Drag to connect"
-          className="absolute -top-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full grid place-items-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-          style={{ background: 'var(--accent)', border: '2px solid var(--bg)', boxShadow: '0 1px 3px rgba(0,0,0,0.25)' }}
-        />
+          className={`absolute left-1/2 top-0 w-5 h-5 grid place-items-center cursor-pointer transition-opacity ${selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+          style={{ transform: 'scale(var(--control-inv-zoom, 1)) translate(-50%, -150%)', transformOrigin: 'top left' }}
+        >
+          <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--accent)', boxShadow: '0 0 0 2px var(--bg), 0 1px 3px rgba(0,0,0,0.25)' }} />
+        </div>
       )}
     </div>
   )
@@ -947,7 +1050,7 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
           and constant-size at any board zoom. */}
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="absolute bottom-1.5 left-1/2 flex items-center gap-1.5 px-2 py-1 rounded-full opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-150"
+        className="absolute bottom-2 left-1/2 flex items-center gap-2 px-2.5 py-1.5 rounded-full opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-150"
         style={{
           background: 'rgba(24,24,27,0.82)',
           backdropFilter: 'blur(6px)',
@@ -967,7 +1070,7 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
             }}
             title="Note colour"
             aria-label="Set note colour"
-            className="w-3.5 h-3.5 rounded-full transition-transform hover:scale-110"
+            className="w-4 h-4 rounded-full transition-transform hover:scale-110"
             style={{
               background: c,
               border: '0.5px solid rgba(0,0,0,0.15)',
@@ -979,3 +1082,98 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
     </div>
   )
 }
+
+// Label — bare text on the board, like a floating topic in Xmind: no card, no
+// fixed size. The item's width/height follow the rendered text (measured off a
+// mirror of the text, in canvas px since it sits inside the scaled layer) so
+// selection, frames, Tidy and connectors all see the label's real extent. The
+// size sync skips history: it's a consequence of the edit, not a separate step.
+// Enter commits (Shift+Enter for a new line); an empty label removes itself.
+function LabelItem({ item, editing, setEditing, updateItem }) {
+  const deleteItem = useCanvasStore((s) => s.deleteItem)
+  const discardItem = useCanvasStore((s) => s.discardItem)
+  const [draft, setDraft] = useState(item.content || '')
+  const measureRef = useRef(null)
+  const shown = editing ? draft : item.content || ''
+  // Bumped once web fonts finish loading: a label measured in the fallback
+  // font on a cold start would otherwise keep that (wrong) box.
+  const [fontsTick, setFontsTick] = useState(0)
+  useEffect(() => {
+    let live = true
+    document.fonts?.ready.then(() => live && setFontsTick((t) => t + 1))
+    return () => { live = false }
+  }, [])
+
+  // Only when the text (or font) can have changed — reading offsetWidth forces
+  // a layout, which mustn't happen for every label on every zoom step.
+  useLayoutEffect(() => {
+    const el = measureRef.current
+    if (!el) return
+    const w = Math.ceil(el.offsetWidth)
+    const h = Math.ceil(el.offsetHeight)
+    const cur = useCanvasStore.getState().items.find((it) => it.id === item.id)
+    if (cur && (w !== cur.width || h !== cur.height)) updateItem(item.id, { width: w, height: h })
+  }, [shown, editing, fontsTick, item.fontSize, item.id, updateItem])
+
+  const commit = (value) => {
+    const v = value.replace(/\s+$/, '')
+    setEditing(false)
+    // Cleared: a never-written label leaves no trace (nor an undo step); one
+    // that had text is a real delete, undoable like any other.
+    if (!v.trim()) (item.content ? deleteItem(item.id) : discardItem(item.id))
+    else if (v !== item.content) {
+      // A fresh label's first text rides on its creation's undo step, so one
+      // Ctrl Z removes it rather than first blanking it.
+      if (item.content) useCanvasStore.getState().pushHistory()
+      updateItem(item.id, { content: v })
+    }
+  }
+
+  // Padding and the minimum width are in em so the whole label scales as one
+  // with its type size (see the label branch of startResize).
+  const text = 'font-medium leading-[1.35] tracking-[-0.01em] px-[0.45em] py-[0.22em] whitespace-pre'
+  const fs = { fontSize: item.fontSize || LABEL_FS }
+  return (
+    <div
+      style={fs}
+      className="relative w-max h-max"
+      onDoubleClick={(e) => {
+        e.stopPropagation()
+        setDraft(item.content || '')
+        setEditing(true)
+      }}
+    >
+      {/* The mirror: drives the item size, and is what you see when not editing.
+          A trailing newline needs a character after it to take up a line. */}
+      <div
+        ref={measureRef}
+        className={`${text} min-w-[2.7em] text-ink select-none`}
+        style={{ visibility: editing ? 'hidden' : 'visible' }}
+      >
+        {shown || (editing ? 'Label' : '')}
+        {shown.endsWith('\n') ? ' ' : ''}
+      </div>
+      {editing && (
+        <textarea
+          autoFocus
+          value={draft}
+          placeholder="Label"
+          rows={1}
+          spellCheck={false}
+          onChange={(e) => setDraft(e.target.value)}
+          onFocus={(e) => e.target.select()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Escape') {
+              e.preventDefault()
+              e.currentTarget.blur()
+            }
+          }}
+          onBlur={(e) => commit(e.target.value)}
+          className={`${text} absolute inset-0 w-full h-full resize-none overflow-hidden bg-transparent outline-none text-ink placeholder:text-ink-3`}
+        />
+      )}
+    </div>
+  )
+}
+

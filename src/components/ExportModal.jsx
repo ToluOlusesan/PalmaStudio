@@ -5,39 +5,42 @@ import { useSessionStore } from '../store/sessionStore.js'
 import { framesAsZones } from '../utils/framesAsZones.js'
 import { useStoryboardStore } from '../store/storyboardStore.js'
 import { saveDataUrl } from '../utils/platform.js'
-import { exportBoardImage, boardToPdfDataUri } from '../utils/captureBoard.js'
-import { renderFocusBoard, focusBoardPdf, processBriefPdf } from '../utils/focusExport.js'
+import { useSettingsStore } from '../store/settingsStore.js'
+import { exportBoardImage, boardToPdfDataUri, exportFramesImage, framesToPdfDataUri } from '../utils/captureBoard.js'
+import { processBriefPdf } from '../utils/focusExport.js'
 
 // Unified export. A dropdown picks the target (Board / Frames /
 // Process Brief); the controls beneath adapt to it. Nothing is gated or graded —
 // every target is always selectable and exports whatever exists (an empty
-// section simply doesn't appear in the output). Process Brief is PDF-only and
-// carries a light/dark toggle, since it's the one output whose theme isn't just
-// the current view; boards export exactly as the canvas looks now.
+// section simply doesn't appear in the output). Board and Frames render exactly
+// as the canvas draws them (frames, labels, links); every target takes a
+// light/dark output theme, defaulting to the app's current one.
 const TARGETS = [
-  { key: 'dumpboard', title: 'Board', sub: 'Full canvas snapshot' },
-  { key: 'focus', title: 'Frames', sub: 'One page per frame' },
+  { key: 'dumpboard', title: 'Board', sub: 'The whole canvas, as it looks' },
+  { key: 'frames', title: 'Frames', sub: 'Chosen frames · one PDF page each' },
   { key: 'brief', title: 'Process Brief', sub: 'Frames → sequence → notes' },
 ]
 
 export default function ExportModal({ open, onClose, context }) {
-  // Pre-select the target matching the view it was opened from (Focus from the
-  // Focus view, otherwise the Dump Board); never the Brief.
+  // Pre-select the Board, or the Brief when opened from the Storyboard.
   const [sel, setSel] = useState(context === 'storyboard' ? 'brief' : 'dumpboard')
   const [format, setFormat] = useState('png')
   const [scale, setScale] = useState(2)
+  const darkMode = useSettingsStore((s) => s.darkMode)
+  const appTheme = darkMode ? 'dark' : 'light'
   const [briefTheme, setBriefTheme] = useState('light')
-  const [focusTheme, setFocusTheme] = useState('light')
+  const [boardTheme, setBoardTheme] = useState(appTheme)
   const [busy, setBusy] = useState(false)
   const [ddOpen, setDdOpen] = useState(false)
   const [includeDump, setIncludeDump] = useState(false)
   const [includeStoryboard, setIncludeStoryboard] = useState(true)
   const [includeNotes, setIncludeNotes] = useState(true)
   const [previewUrl, setPreviewUrl] = useState(null)
+  const [error, setError] = useState(null)
   const ddRef = useRef(null)
 
-  // Which Focus zones to include (default all) — lets you export just the
-  // zone(s) you want to share instead of the whole board every time.
+  // Which frames to include (default all) — lets you export just the frame(s)
+  // you want to share instead of the whole board every time.
   const panels = useStoryboardStore((s) => s.panels)
   const session = useSessionStore((s) => s.session)
   const boardItems = session?.modules?.dumpboard?.items
@@ -52,12 +55,13 @@ export default function ExportModal({ open, onClose, context }) {
     setSel(context === 'storyboard' ? 'brief' : 'dumpboard')
     setFormat('png')
     setScale(2)
-    setBriefTheme('light')
-    setFocusTheme('light')
+    setBriefTheme(useSettingsStore.getState().darkMode ? 'dark' : 'light')
+    setBoardTheme(useSettingsStore.getState().darkMode ? 'dark' : 'light')
     setIncludeDump(false)
     setIncludeStoryboard(true)
     setIncludeNotes(true)
     setPreviewUrl(null)
+    setError(null)
     setDdOpen(false)
     setZoneSel(new Set(framesAsZones(useSessionStore.getState().session?.modules?.dumpboard?.items).zones.map((z) => z.id)))
   }, [open, context])
@@ -134,40 +138,45 @@ export default function ExportModal({ open, onClose, context }) {
 
   const run = async () => {
     setBusy(true)
+    setError(null)
     try {
       useSessionStore.getState().flush()
       const sess = useSessionStore.getState().session
-      const fs = framesAsZones(sess?.modules?.dumpboard?.items)
       const dumpItems = sess?.modules?.dumpboard?.items || []
       const dumpEdges = sess?.modules?.dumpboard?.edges || []
+      const base = fileBase(sess?.name)
+      const opts = { theme: boardTheme }
+      const PDF = [{ name: 'PDF', extensions: ['pdf'] }]
+      const PNG = [{ name: 'PNG Image', extensions: ['png'] }]
+      let out = null
+      let saved = null
 
       if (sel === 'dumpboard') {
-        if (format === 'pdf') {
-          const uri = await boardToPdfDataUri(dumpItems, dumpEdges, scale)
-          if (uri) await saveDataUrl('dump-board.pdf', uri, [{ name: 'PDF', extensions: ['pdf'] }])
-        } else {
-          const url = await exportBoardImage(dumpItems, dumpEdges, scale)
-          if (url) await saveDataUrl('dump-board.png', url, [{ name: 'PNG Image', extensions: ['png'] }])
-        }
-      } else if (sel === 'focus') {
-        // Export only the chosen zones (placed/queue are scoped by zone inside).
-        const pickedZones = fs.zones.filter((z) => zoneSel.has(z.id))
-        if (format === 'pdf') {
-          // Styled, one-zone-per-page PDF (Process-Brief look) with notes/comments.
-          const uri = await focusBoardPdf(pickedZones, fs.placed, fs.queue, fs.notes, {
-            theme: focusTheme,
-            projectName: sess?.name || 'Untitled',
-          })
-          if (uri) await saveDataUrl(`frames-${focusTheme}.pdf`, uri, [{ name: 'PDF', extensions: ['pdf'] }])
-        } else {
-          const url = await renderFocusBoard(pickedZones, fs.placed, fs.queue, { scale, max: scale >= 2 ? 4000 : 2500, theme: focusTheme })
-          if (url) await saveDataUrl(`frames-${focusTheme}.png`, url, [{ name: 'PNG Image', extensions: ['png'] }])
-        }
+        out = format === 'pdf'
+          ? await boardToPdfDataUri(dumpItems, dumpEdges, scale, opts)
+          : await exportBoardImage(dumpItems, dumpEdges, scale, opts)
+        if (out) saved = await saveDataUrl(`${base}-board.${format}`, out, format === 'pdf' ? PDF : PNG)
+      } else if (sel === 'frames') {
+        // Only the chosen frames, in board order.
+        const picked = zones.filter((z) => zoneSel.has(z.id)).map((z) => z.id)
+        out = format === 'pdf'
+          ? await framesToPdfDataUri(dumpItems, dumpEdges, picked, scale, opts)
+          : await exportFramesImage(dumpItems, dumpEdges, picked, scale, opts)
+        if (out) saved = await saveDataUrl(`${base}-frames.${format}`, out, format === 'pdf' ? PDF : PNG)
       } else {
-        const uri = await makeBrief()
-        if (uri) await saveDataUrl(`process-brief-${briefTheme}.pdf`, uri, [{ name: 'PDF', extensions: ['pdf'] }])
+        out = await makeBrief()
+        if (out) saved = await saveDataUrl(`${base}-process-brief.pdf`, out, PDF)
       }
-      onClose()
+      // Nothing drawable (or the render failed) used to close the dialog as if
+      // it had worked. Say so instead; a cancelled Save dialog just stays open.
+      if (!out) {
+        setError(sel === 'frames' ? 'Those frames have nothing to draw yet.' : 'Nothing to export yet — add some references first.')
+        return
+      }
+      if (saved) onClose()
+    } catch (err) {
+      console.error('[export]', err)
+      setError('Export failed. Try 1× or PNG, or a smaller selection.')
     } finally {
       setBusy(false)
     }
@@ -282,22 +291,19 @@ export default function ExportModal({ open, onClose, context }) {
                       <Seg options={[[1, '1×'], [2, '2×']]} value={scale} onChange={setScale} />
                     </div>
                   </div>
-                  {/* Focus exports carry a light/dark theme, like the Process Brief;
-                      a PDF is one styled landscape page per zone, notes included. */}
-                  {sel === 'focus' && (
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-[10px] uppercase tracking-[0.1em] text-ink-3 font-semibold">Output theme</span>
-                      <Seg
-                        full
-                        options={[
-                          ['light', <span key="l" className="inline-flex items-center gap-1.5"><Sun size={13} /> Light</span>],
-                          ['dark', <span key="d" className="inline-flex items-center gap-1.5"><Moon size={13} /> Dark</span>],
-                        ]}
-                        value={focusTheme}
-                        onChange={setFocusTheme}
-                      />
-                    </div>
-                  )}
+                  {/* Board and Frames draw in the canvas's light or dark look. */}
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-3 font-semibold">Output theme</span>
+                    <Seg
+                      full
+                      options={[
+                        ['light', <span key="l" className="inline-flex items-center gap-1.5"><Sun size={13} /> Light</span>],
+                        ['dark', <span key="d" className="inline-flex items-center gap-1.5"><Moon size={13} /> Dark</span>],
+                      ]}
+                      value={boardTheme}
+                      onChange={setBoardTheme}
+                    />
+                  </div>
                 </div>
               )}
 
@@ -313,11 +319,16 @@ export default function ExportModal({ open, onClose, context }) {
                 </div>
               )}
 
-              {/* Focus zone picker — choose which zones make it into the export. */}
-              {sel === 'focus' && zones.length > 0 && (
+              {/* Frame picker — choose which frames make it into the export. */}
+              {sel === 'frames' && zones.length === 0 && (
+                <p className="text-[12px] text-ink-3 leading-relaxed">
+                  No frames on this board yet. Select some references and press Ctrl G to frame them.
+                </p>
+              )}
+              {sel === 'frames' && zones.length > 0 && (
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-3 font-semibold">Zones</span>
+                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-3 font-semibold">Frames</span>
                     <button onClick={toggleAllZones} className="text-[11px] text-ink-3 hover:text-ink transition-colors">
                       {allZonesOn ? 'Clear all' : 'Select all'}
                     </button>
@@ -340,7 +351,8 @@ export default function ExportModal({ open, onClose, context }) {
                           >
                             {on && <Check size={11} weight="bold" style={{ color: 'var(--accent-fg)' }} />}
                           </span>
-                          <span className="text-[13px] text-ink truncate">{z.name || 'Zone'}</span>
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: z.hex }} />
+                          <span className="text-[13px] text-ink truncate">{z.name === 'Frame' ? 'Untitled frame' : z.name}</span>
                         </button>
                       )
                     })}
@@ -349,6 +361,9 @@ export default function ExportModal({ open, onClose, context }) {
               )}
             </div>
 
+            {error && (
+              <p role="alert" className="px-5 -mt-1 pb-3 text-[12px] text-warning">{error}</p>
+            )}
             <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t-[0.5px]" style={{ borderColor: 'var(--border)' }}>
               <button onClick={onClose} className="h-8 px-3.5 rounded-md text-[12px] text-ink-2 hover:text-ink hover:bg-[var(--sand-hover)] transition-colors">
                 Cancel
@@ -364,7 +379,7 @@ export default function ExportModal({ open, onClose, context }) {
               )}
               <button
                 onClick={run}
-                disabled={busy || (sel === 'focus' && zoneSel.size === 0)}
+                disabled={busy || (sel === 'frames' && zoneSel.size === 0)}
                 className="h-8 px-4 rounded-md text-[12px] font-medium bg-accent text-accent-fg hover:opacity-90 disabled:opacity-50 transition-opacity"
               >
                 {busy ? 'Exporting…' : 'Export'}
@@ -400,7 +415,7 @@ function BriefOption({ label, checked, disabled, onChange }) {
 }
 
 // `full` stretches the control to the row width, splitting the options evenly —
-// used for a control that sits alone on its own row (the Focus output theme), so
+// used for a control that sits alone on its own row (the output theme), so
 // it fills the space instead of hugging its content with a wide empty gap beside.
 function Seg({ options, value, onChange, full = false }) {
   return (
@@ -422,4 +437,10 @@ function Seg({ options, value, onChange, full = false }) {
       ))}
     </div>
   )
+}
+
+// A filesystem-friendly stem from the project name for the Save dialog.
+function fileBase(name) {
+  const b = String(name || 'palma').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return b || 'palma'
 }

@@ -1,8 +1,7 @@
-// Focus board + Process Brief rendering. The Dump Board image reuses
-// captureBoard.renderBoard; the Focus board (zones + members) is drawn here onto
-// an offscreen canvas. The Process Brief assembles a multi-page PDF (jsPDF).
-import { zoneLayout, PAD } from './focusLayout.js'
-import { zoneFill, zoneStroke } from '../store/focusStore.js'
+// Process Brief rendering. Board images reuse captureBoard.renderBoard; each
+// frame's references are laid out here as a contact sheet on an offscreen
+// canvas, and the brief is assembled as a multi-page PDF (jsPDF). Frames arrive
+// in the legacy zone shape (utils/framesAsZones.js).
 import { aspectRatio, formatRuntime } from '../store/storyboardStore.js'
 import { panelPicture } from './cropGeometry.js'
 import { renderBoard, logoDataUrl, LOGO_ASPECT } from './captureBoard.js'
@@ -66,179 +65,6 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, rr)
   ctx.arcTo(x, y, x + w, y, rr)
   ctx.closePath()
-}
-
-function drawCanvasLines(ctx, text, x, y, maxWidth, lineHeight, maxLines = 2) {
-  const words = (text || '').trim().split(/\s+/).filter(Boolean)
-  let line = ''
-  let lines = 0
-  for (const word of words) {
-    const next = line ? `${line} ${word}` : word
-    if (line && ctx.measureText(next).width > maxWidth) {
-      ctx.fillText(line, x, y + lines * lineHeight)
-      lines++
-      if (lines >= maxLines) return
-      line = word
-    } else line = next
-  }
-  if (line && lines < maxLines) ctx.fillText(line, x, y + lines * lineHeight)
-}
-
-// Render a set of zones (+ their members) to a data URL. Used for the whole
-// Focus board and, per-zone, for the Process Brief pages.
-export async function renderFocusBoard(zones, placed, queue, { max = 2400, scale = 2, mime = 'image/png', quality = 0.92, theme = 'light' } = {}) {
-  if (!zones.length) return null
-  const pal = THEME[theme] || THEME.light
-  const dark = theme === 'dark'
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const z of zones) {
-    minX = Math.min(minX, z.x)
-    minY = Math.min(minY, z.y)
-    maxX = Math.max(maxX, z.x + z.width)
-    maxY = Math.max(maxY, z.y + z.height)
-  }
-  const pad = 48
-  const bw = maxX - minX + pad * 2
-  const bh = maxY - minY + pad * 2
-  let s = Math.min(scale, max / bw, max / bh)
-  s = Math.max(0.4, s)
-  const over = Math.max(Math.max(bw * s, bh * s) / MAX_EDGE, Math.sqrt((bw * s * bh * s) / MAX_AREA), 1)
-  if (over > 1) s /= over
-
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(bw * s))
-  canvas.height = Math.max(1, Math.round(bh * s))
-  const ctx = canvas.getContext('2d')
-  ctx.fillStyle = pal.bg
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  const ox = (x) => (x - minX + pad) * s
-  const oy = (y) => (y - minY + pad) * s
-
-  if (document.fonts?.ready) {
-    try {
-      await document.fonts.ready
-    } catch {
-      /* system sans fallback */
-    }
-  }
-
-  for (const z of zones) {
-    roundRect(ctx, ox(z.x), oy(z.y), z.width * s, z.height * s, 8 * s)
-    ctx.fillStyle = zoneFill(z.color, dark ? 0.12 : 0.07)
-    ctx.fill()
-    ctx.lineWidth = Math.max(1, s)
-    ctx.strokeStyle = zoneStroke(z.color, dark ? 0.4 : 0.25)
-    ctx.stroke()
-
-    ctx.fillStyle = pal.inkText
-    ctx.font = `600 ${11 * s}px Inter, system-ui, sans-serif`
-    ctx.textBaseline = 'middle'
-    ctx.fillText((z.name || '').toUpperCase(), ox(z.x) + PAD * s, oy(z.y) + 15 * s)
-    if (z.takeaway) {
-      ctx.font = `${11 * s}px Inter, system-ui, sans-serif`
-      ctx.textBaseline = 'top'
-      drawCanvasLines(ctx, z.takeaway, ox(z.x) + PAD * s, oy(z.y) + 34 * s, (z.width - PAD * 2) * s, 15 * s)
-    }
-
-    const members = placed.filter((p) => p.zoneId === z.id)
-    const lay = zoneLayout(z, members.length)
-    for (let i = 0; i < members.length; i++) {
-      const entry = queue.find((q) => q.id === members[i].queueItemId)
-      const cell = lay.cellAt(i)
-      const cx = ox(z.x + cell.x)
-      const cy = oy(z.y + cell.y)
-      const cw = cell.w * s
-      const ch = cell.h * s
-      roundRect(ctx, cx, cy, cw, ch, 6 * s)
-      ctx.fillStyle = pal.card
-      ctx.fill()
-      if (entry && entry.src && (entry.type === 'image' || entry.type === 'video')) {
-        const img = await loadImage(entry.src)
-        if (img) {
-          ctx.save()
-          roundRect(ctx, cx, cy, cw, ch, 6 * s)
-          ctx.clip()
-          try {
-            drawContain(ctx, img, cx, cy, cw, ch)
-          } catch {
-            /* tainted — leave the white cell */
-          }
-          ctx.restore()
-        }
-      } else if (entry && (entry.type === 'note' || entry.type === 'comment')) {
-        ctx.fillStyle = pal.inkText
-        ctx.font = `${11 * s}px Inter, system-ui, sans-serif`
-        ctx.textBaseline = 'top'
-        const text = (entry.content || entry.label || '').slice(0, 120)
-        ctx.fillText(text, cx + 6 * s, cy + 6 * s, cw - 12 * s)
-      }
-      const key = z.heroQueueItemId === members[i].queueItemId
-      ctx.lineWidth = Math.max(0.5, (key ? 2 : 0.5) * s)
-      ctx.strokeStyle = key ? pal.ink : pal.inkSoft
-      roundRect(ctx, cx, cy, cw, ch, 6 * s)
-      ctx.stroke()
-      if (key) {
-        ctx.fillStyle = pal.ink
-        ctx.font = `600 ${9 * s}px Inter, system-ui, sans-serif`
-        ctx.textBaseline = 'top'
-        ctx.fillText('KEY', cx + 7 * s, cy + 7 * s)
-      }
-    }
-  }
-
-  try {
-    return canvas.toDataURL(mime, quality)
-  } catch {
-    return null
-  }
-}
-
-// Focus board as a styled, multi-page PDF — the same visual language as the
-// Process Brief (paper texture, header rule, footer with the Palma mark), but
-// scoped to the Focus board: ONE landscape page per zone, each a contact-sheet
-// grid of that zone's references followed by its pinned notes and comments. This
-// replaced the old flat single-image dump, which was un-styled and dropped the
-// annotations entirely. `theme` ('light' | 'dark') recolours the whole document.
-export async function focusBoardPdf(zones, placed, queue, notes = [], { theme = 'light', projectName } = {}) {
-  if (!zones.length) return null
-  const dark = theme === 'dark'
-  const { jsPDF } = await import('jspdf')
-  const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
-  const W = pdf.internal.pageSize.getWidth()
-  const H = pdf.internal.pageSize.getHeight()
-  const M = 48
-  const [logo, grain] = await Promise.all([logoPng(dark ? '#f4f4f4' : '#0a0a0a', 120), Promise.resolve(grainTileDataUrl())])
-  const chrome = makeBriefChrome({ pdf, W, H, M, dark, logo, grain })
-  const { paper, eyebrow, coverPage } = chrome
-
-  if (document.fonts?.ready) {
-    try {
-      await document.fonts.ready
-    } catch {
-      /* system sans fallback */
-    }
-  }
-
-  // Cover page, same as the Process Brief opens with — then one page per zone.
-  coverPage('Focus Board', projectName)
-
-  let pageNum = 1
-  for (const z of zones) {
-    const members = placed.filter((p) => p.zoneId === z.id)
-    // Both pinned notes AND comments for this zone — the whole point of the fix.
-    const anns = notes.filter((n) => n.zoneId === z.id && n.content?.trim())
-    pdf.addPage()
-    paper()
-    pageNum++
-    eyebrow(z.name || 'Zone', pageNum)
-
-    await drawZoneDecision({ pdf, W, H, M, z, members, queue, anns, theme, fit: 'cover', chrome })
-  }
-
-  return pdf.output('datauristring')
 }
 
 // A clean contact-sheet grid of a zone's members — used for the Process Brief's
@@ -339,36 +165,6 @@ export async function renderMemberGrid(members, queue, { scale = 2, max = 2200, 
   }
 }
 
-// A small tile of random per-pixel noise at a low, constant alpha — the same
-// "paper grain" idea as the app's .canvas-grain, rasterised once and tiled
-// across every Process Brief page (painted right after the flat background, so
-// content drawn afterward sits cleanly on top and grain only shows through the
-// margins/whitespace — mirroring how the CSS grain sits under cards on-screen).
-function grainTileDataUrl(size = 300) {
-  const c = document.createElement('canvas')
-  c.width = size
-  c.height = size
-  const ctx = c.getContext('2d')
-  const img = ctx.createImageData(size, size)
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = Math.floor(Math.random() * 255)
-    img.data[i] = v
-    img.data[i + 1] = v
-    img.data[i + 2] = v
-    img.data[i + 3] = 12 // subtle — texture, not noise
-  }
-  ctx.putImageData(img, 0, 0)
-  return c.toDataURL('image/png')
-}
-function paintGrain(pdf, W, H, tile, tileSize = 300) {
-  if (!tile) return
-  for (let y = 0; y < H; y += tileSize) {
-    for (let x = 0; x < W; x += tileSize) {
-      pdf.addImage(tile, 'PNG', x, y, Math.min(tileSize, W - x), Math.min(tileSize, H - y))
-    }
-  }
-}
-
 // Scratchpad content is stored as rich-text HTML (see Scratchpad.jsx). Convert
 // it to plain text for the Notes page without needing the element in a live
 // layout tree: block-level closes and <br> become newlines, <li> gets a bullet,
@@ -401,12 +197,12 @@ async function logoPng(fill, hPx = 96) {
 }
 
 // Shared page chrome for the Process Brief AND the styled Focus-board export, so
-// the two documents are visually identical: paper-textured background + grain,
+// the two documents are visually identical: a flat paper background,
 // a header eyebrow with a hairline rule, a footer bar (caption left, Palma mark
 // right), image placement helpers, and the pinned-annotation list. Returns the
 // closures bound to this `pdf`; `dark` recolours everything. Extracted so the
 // Focus export doesn't re-implement (or drift from) the brief's look.
-function makeBriefChrome({ pdf, W, H, M, dark, logo, grain }) {
+function makeBriefChrome({ pdf, W, H, M, dark, logo }) {
   const INK = dark ? 244 : 0 // jsPDF single-value grayscale (0–255)
   const INK_SOFT = dark ? 180 : 130
   const RULE = dark ? 90 : 210
@@ -417,7 +213,6 @@ function makeBriefChrome({ pdf, W, H, M, dark, logo, grain }) {
   const paper = () => {
     pdf.setFillColor(r, g, b)
     pdf.rect(0, 0, W, H, 'F')
-    paintGrain(pdf, W, H, grain)
   }
   const eyebrow = (text, num) => {
     pdf.setFont('helvetica', 'bold')
@@ -559,7 +354,7 @@ async function drawZoneDecision({ pdf, W, H, M, z, members, queue, anns, theme, 
   if (members.length) parts.push(`${members.length} reference${members.length === 1 ? '' : 's'}`)
   if (z.heroQueueItemId && members.some((m) => m.queueItemId === z.heroQueueItemId)) parts.push('key reference marked')
   if (anns.length) parts.push(`${anns.length} note${anns.length === 1 ? '' : 's'}`)
-  footer(parts.join(' · ') || 'Empty zone')
+  footer(parts.join(' · ') || 'Empty frame')
 }
 
 function loadVideoFrame(src) {
@@ -648,7 +443,7 @@ async function addStoryboardPages({ pdf, W, H, M, panels, aspect, pageNum, chrom
 // cover — shares the same paper-textured background and footer bar (logo +
 // caption), so the document reads as one cohesive object rather than a stack of
 // mismatched pages. `theme` ('light' | 'dark') recolours the whole brief; the
-// Palma mark and grain texture both adapt.
+// Palma mark adapts.
 export async function processBriefPdf({
   projectName,
   dumpItems = [],
@@ -675,9 +470,9 @@ export async function processBriefPdf({
   const M = 48
   let pageNum = 1
 
-  const [logo, grain] = await Promise.all([logoPng(dark ? '#f4f4f4' : '#0a0a0a', 120), Promise.resolve(grainTileDataUrl())])
+  const logo = await logoPng(dark ? '#f4f4f4' : '#0a0a0a', 120)
   // Shared with the Focus-board export so both documents look identical.
-  const chrome = makeBriefChrome({ pdf, W, H, M, dark, logo, grain })
+  const chrome = makeBriefChrome({ pdf, W, H, M, dark, logo })
   const { INK, INK_SOFT, paper, eyebrow, footer, coverPage, placeCentered } = chrome
 
   // --- Cover ---
@@ -691,7 +486,7 @@ export async function processBriefPdf({
     pdf.addPage()
     paper()
     pageNum++
-    eyebrow(z.name || 'Zone', pageNum)
+    eyebrow(z.name || 'Frame', pageNum)
     await drawZoneDecision({ pdf, W, H, M, z, members, queue, anns, theme, chrome })
   }
 
@@ -729,13 +524,13 @@ export async function processBriefPdf({
   }
 
   if (includeDump && dumpItems.length) {
-    const dumpImg = await renderBoard(dumpItems, { max: 2400, mime: 'image/png', maxScale: 2, includeText: true, edges: dumpEdges, theme })
+    const dumpImg = await renderBoard(dumpItems, { max: 2400, mime: 'image/png', maxScale: 2, includeText: true, frames: true, edges: dumpEdges, theme })
     pdf.addPage()
     paper()
     pageNum++
-    eyebrow('Collected references', pageNum)
+    eyebrow('The board', pageNum)
     await placeCentered(dumpImg)
-    footer('Research canvas · appendix')
+    footer('Board · appendix')
   }
 
   // --- Closing page ---

@@ -21,17 +21,6 @@ const CW = W - SBW
 
 const SERIF = { fontFamily: 'var(--font-serif)' }
 
-// Insert-tool accent hues, matching CanvasToolbar's TOOL_COLORS.
-const TOOL = {
-  select: '#3B82F6',
-  pan: '#22C55E',
-  photo: '#F59E0B',
-  video: '#EC4899',
-  note: '#EF4444',
-  comment: '#8B5CF6',
-  tidy: '#14B8A6',
-}
-
 // Phosphor (256×256) icon paths, inlined.
 const IC = {
   cursor:
@@ -76,13 +65,10 @@ function PIcon({ d, x, y, size, op = 0.6, fill = INK }) {
 
 const svgProps = { viewBox: `0 0 ${W} ${H}`, role: 'img', width: '100%', height: '100%', preserveAspectRatio: 'xMidYMid meet', style: { display: 'block' } }
 
-// Shared <defs>: dot-grid pattern + a small connector arrowhead.
+// Shared <defs>: a small connector arrowhead.
 function Defs() {
   return (
     <defs>
-      <pattern id="tut-dots" width="15" height="15" patternUnits="userSpaceOnUse">
-        <circle cx="1" cy="1" r="0.9" fill={INK} fillOpacity="0.05" />
-      </pattern>
       <marker id="tut-arrow" markerWidth="7" markerHeight="7" refX="0.4" refY="3" orient="auto-start-reverse">
         <path d="M0 0 L6 3 L0 6 z" fill={INK} fillOpacity="0.4" />
       </marker>
@@ -138,8 +124,8 @@ function TopBar({ title = 'On my Way', crumb = 'Projects ›' }) {
 
 const TAB_DEFS = {
   dump: { x: CX0 + 10, label: 'Board', w: 36 },
-  focus: { x: CX0 + 54, label: 'Story', w: 19 },
-  scratchpad: { x: CX0 + 81, label: 'Scratchpad', w: 35 },
+  storyboard: { x: CX0 + 54, label: 'Storyboard', w: 34 },
+  scratchpad: { x: CX0 + 96, label: 'Notes', w: 18 },
 }
 function Tabs({ active }) {
   return (
@@ -160,31 +146,49 @@ function Tabs({ active }) {
   )
 }
 
-// The Dump-Board tools now live in a floating dock pinned bottom-centre over the
-// canvas (they left the top bar in 1.1.1). Icons read bold and prominent, one
-// muted hue each, with the Select tool shown active.
-function BoardDock() {
-  const cy = 234
-  const btn = (cx, d, { active = false, color = INK } = {}) => (
+// Inside a project (1.4.4) there is no side column: the content runs full
+// width, the back arrow sits at the start of the top bar, and the Board's tools
+// float in a dock on the canvas's bottom edge. The scenes are laid out from CX0,
+// so this paints the left strip in the page's own colour and puts the back
+// arrow in the top bar's extension.
+function ProjectChrome({ bg = CANVAS }) {
+  return (
     <g>
-      {active && <rect x={cx - 7} y={cy - 7} width="14" height="14" rx="4.5" fill={INK} />}
-      <PIcon d={d} x={cx - 5} y={cy - 5} size={10} op={active ? 1 : color === INK ? 0.7 : 1} fill={active ? CANVAS : color} />
+      <rect x="0" y="0" width={SBW} height={H} fill={bg} />
+      <rect x="0" y="0" width={SBW} height="18" fill={BAR} />
+      <line x1="0" y1="18" x2={SBW} y2="18" stroke={INK} strokeOpacity="0.07" />
+      <path d="M17 9 H8 M11.5 5.5 L8 9 L11.5 12.5" fill="none" stroke={INK} strokeOpacity="0.7" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
     </g>
   )
-  const sep = (x) => <line x1={x} y1={cy - 6.5} x2={x} y2={cy + 6.5} stroke={INK} strokeOpacity="0.14" />
+}
+
+// The Board's floating tool dock: Select (active), Pan | Label, Note, Comment,
+// Import | the solid Tidy chip.
+function BoardDock() {
+  const y = 246
+  const x0 = 170
+  const btn = (x, d, { active = false } = {}) => (
+    <g>
+      {active && <rect x={x - 8} y={y - 8} width="16" height="16" rx="4.5" fill={INK} />}
+      <PIcon d={d} x={x - 5} y={y - 5} size={10} op={active ? 1 : 0.7} fill={active ? CANVAS : INK} />
+    </g>
+  )
+  const sep = (x) => <line x1={x} y1={y - 6} x2={x} y2={y + 6} stroke={INK} strokeOpacity="0.14" />
   return (
-    <g className="tc-fx tc-pop">
-      <rect x={192} y={cy - 13} width={168} height={26} rx={13} fill={BAR} stroke={INK} strokeOpacity="0.14" />
-      {btn(208, IC.cursor, { active: true })}
-      {btn(226, IC.hand, { color: TOOL.pan })}
-      {sep(239)}
-      {btn(252, IC.image, { color: TOOL.photo })}
-      {btn(268, IC.video, { color: TOOL.video })}
-      {btn(284, IC.notePencil, { color: TOOL.note })}
-      {btn(300, IC.chat, { color: TOOL.comment })}
-      {sep(313)}
-      {btn(325, IC.squares, { color: TOOL.tidy })}
-      <text x={333} y={cy + 3.4} fontSize="7" fill={INK} fillOpacity="0.72">Tidy</text>
+    <g data-tut-rail="1">
+      <rect x={x0} y={y - 12} width="150" height="24" rx="9" fill={BAR} stroke={INK} strokeOpacity="0.14" />
+      {btn(x0 + 13, IC.cursor, { active: true })}
+      {btn(x0 + 31, IC.hand)}
+      {sep(x0 + 42)}
+      <text x={x0 + 53} y={y + 3.5} fontSize="10" textAnchor="middle" fill={INK} fillOpacity="0.7">T</text>
+      {btn(x0 + 71, IC.notePencil)}
+      {btn(x0 + 89, IC.chat)}
+      {btn(x0 + 107, IC.export)}
+      {sep(x0 + 118)}
+      <g className="tc-fx tc-pulse">
+        <rect x={x0 + 122} y={y - 8} width="24" height="16" rx="4.5" fill={INK} />
+      </g>
+      <text x={x0 + 134} y={y + 2} fontSize="5.4" fontWeight="600" textAnchor="middle" fill={CANVAS}>Tidy</text>
     </g>
   )
 }
@@ -215,7 +219,6 @@ function ContentCanvas({ top }) {
   return (
     <>
       <rect x={CX0} y={top} width={CW} height={H - top} fill={CANVAS} />
-      <rect x={CX0} y={top} width={CW} height={H - top} fill="url(#tut-dots)" />
     </>
   )
 }
@@ -246,17 +249,6 @@ function NoteCard({ x, y, w, h, lines = 4, ...g }) {
 
 function Arrow({ d }) {
   return <path d={d} fill="none" stroke={INK} strokeOpacity="0.24" strokeWidth="1.2" markerEnd="url(#tut-arrow)" />
-}
-
-function ZoneFrame({ x, y, w, h, label, accent, children }) {
-  return (
-    <g>
-      <rect x={x} y={y} width={w} height={h} rx="9" fill={accent} fillOpacity="0.05" stroke={accent} strokeOpacity="0.55" strokeWidth="0.6" />
-      <circle cx={x + 9} cy={y + 11} r="1.6" fill={accent} fillOpacity="0.9" />
-      <text x={x + 14} y={y + 13} fontSize="5" fontWeight="500" letterSpacing="0.4" fill={accent} fillOpacity="0.85">{label.toUpperCase()}</text>
-      {children}
-    </g>
-  )
 }
 
 /* -------------------------------------------------------------- 1 Project */
@@ -293,56 +285,30 @@ function ProjectScene() {
   )
 }
 
-/* ----------------------------------------------------------------- 2 Dump */
+/* ---------------------------------------------------------------- 2 Board */
 function DumpScene() {
+  const frame = '#5B8BC4'
   return (
-    <svg {...svgProps} aria-label="Images and notes dropped onto the Dump Board">
+    <svg {...svgProps} aria-label="References, a label and a frame on the Board, with the tool dock along the bottom">
       <Defs />
-      <Sidebar active="projects" />
       <ContentCanvas top={33} />
-      <TopBar title="On my Way" crumb="Projects ›" />
+      <ProjectChrome />
+      <TopBar title="On my Way" crumb="" />
       <Tabs active="dump" />
-      <Arrow d="M172 96 C 192 98, 200 110, 217 112" />
-      <Arrow d="M322 100 C 334 98, 340 95, 349 94" />
-      <Thumb x={80} y={60} w={92} h={60} />
-      <NoteCard x={84} y={136} w={94} h={62} />
-      <Thumb x={218} y={72} w={104} h={74} fill="#cccccc" />
-      <Thumb x={350} y={56} w={82} h={58} className="tc-fx tc-drop" />
-      <NoteCard x={210} y={166} w={96} h={52} lines={3} className="tc-fx tc-drop" style={{ animationDelay: '2.4s' }} />
-      <BoardZoom />
+      {/* a label — bare text, no card */}
+      <text x={84} y={58} fontSize="9" fontWeight="600" fill={INK} fillOpacity="0.85" className="tc-fx tc-drop">Mood direction</text>
+      {/* a coloured frame with its tinted title chip */}
+      <rect x={76} y={84} width={236} height={92} rx="9" fill={frame} fillOpacity="0.09" stroke={frame} strokeOpacity="0.75" strokeWidth="1.1" />
+      <rect x={76} y={71} width={64} height={10} rx="3" fill={frame} fillOpacity="0.16" />
+      <circle cx={82} cy={76} r="2" fill={frame} />
+      <text x={87} y={78} fontSize="5" fontWeight="500" fill={INK} fillOpacity="0.75">Palette</text>
+      <Thumb x={86} y={94} w={100} h={72} />
+      <Thumb x={196} y={94} w={106} h={72} fill="#cccccc" className="tc-fx tc-drop" />
+      <Arrow d="M312 130 C 330 128, 338 120, 349 118" />
+      <Thumb x={350} y={92} w={82} h={58} />
+      <NoteCard x={350} y={170} w={82} h={52} lines={3} className="tc-fx tc-drop" style={{ animationDelay: '2.4s' }} />
       <BoardDock />
-    </svg>
-  )
-}
-
-/* ---------------------------------------------------------------- 3 Focus */
-function FocusScene() {
-  const zoneThumbs = (zx, n) =>
-    Array.from({ length: n }).map((_, i) => <Thumb key={i} x={zx + 8} y={62 + i * 63} w={92} h={56} fill={i % 2 ? '#cfcfcf' : '#d7d7d7'} />)
-  return (
-    <svg {...svgProps} aria-label="References sorted into zones on the Focus board">
-      <Defs />
-      <Sidebar active="projects" />
-      <ContentCanvas top={33} />
-      <TopBar title="On my Way" crumb="Projects ›" />
-      <Tabs active="focus" />
-      <ZoneFrame x={72} y={44} w={108} h={212} label="Colour" accent="#f97316">{zoneThumbs(72, 3)}</ZoneFrame>
-      <ZoneFrame x={188} y={44} w={108} h={212} label="Texture" accent="#14b8a6">{zoneThumbs(188, 3)}</ZoneFrame>
-      <ZoneFrame x={304} y={44} w={108} h={212} label="Motion" accent="#8b5cf6">
-        <Thumb x={312} y={62} w={92} h={56} fill="#d7d7d7" />
-        <Thumb x={312} y={125} w={92} h={56} fill="#cfcfcf" />
-        <rect x={312} y={188} width={92} height={56} rx="7" fill={INK} fillOpacity="0.04" stroke={INK} strokeOpacity="0.12" strokeDasharray="3 3" />
-        {/* the queued item slides out of the Queue into the empty slot */}
-        <Thumb className="tc-fx tc-gather" style={{ '--fx': '76px', '--fy': '-52px', '--fr': '4deg' }} x={312} y={188} w={92} h={56} fill="#cbcbcb" />
-      </ZoneFrame>
-      {/* Queue rail */}
-      <g>
-        <rect x={416} y={33} width={64} height={H - 33} fill="#ececec" />
-        <line x1={416} y1={33} x2={416} y2={H} stroke={INK} strokeOpacity="0.08" />
-        <text x={424} y={48} fontSize="4.6" fontWeight="600" letterSpacing="0.7" fill={INK} fillOpacity="0.42">QUEUE</text>
-        <Thumb x={424} y={54} w={48} h={36} fill="#d2d2d2" />
-        <Thumb x={424} y={96} w={48} h={36} fill="#d2d2d2" />
-      </g>
+      <BoardZoom />
     </svg>
   )
 }
@@ -368,11 +334,11 @@ function ScratchpadScene() {
     'two-dimensional. 3D design changes that logic',
   ]
   return (
-    <svg {...svgProps} aria-label="Writing a brief in the Scratchpad">
+    <svg {...svgProps} aria-label="Writing a brief in Notes">
       <Defs />
-      <Sidebar active="projects" />
+      <ProjectChrome bg={BAR} />
       <rect x={CX0} y="33" width={CW} height={H - 33} fill={BAR} />
-      <TopBar title="On my Way" crumb="Projects ›" />
+      <TopBar title="On my Way" crumb="" />
       <Tabs active="scratchpad" />
       {/* formatting toolbar */}
       <rect x={CX0} y="33" width={CW} height="17" fill={BAR} />
@@ -452,7 +418,6 @@ function LibraryScene() {
 export const SCENES = {
   project: ProjectScene,
   dumpboard: DumpScene,
-  focus: FocusScene,
   scratchpad: ScratchpadScene,
   library: LibraryScene,
 }

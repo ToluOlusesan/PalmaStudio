@@ -52,14 +52,14 @@ export function framesAsZones(items = []) {
     const maxX = Math.max(...members.map((m) => m.x + m.width))
     const maxY = Math.max(...members.map((m) => m.y + m.height))
     const ci = nearestGroupColor(first.groupColor)
-    zones.push({ id, name: first.groupName || 'Frame', color: HUE_NAMES[ci] || 'stone', x: minX - PAD, y: minY - PAD, width: maxX - minX + PAD * 2, height: maxY - minY + PAD * 2, layout: 'grid' })
+    zones.push({ id, name: first.groupName || 'Frame', hex: first.groupColor || '#8a8a8a', color: HUE_NAMES[ci] || 'stone', x: minX - PAD, y: minY - PAD, width: maxX - minX + PAD * 2, height: maxY - minY + PAD * 2, layout: 'grid' })
     // Reading order: rows top→bottom, then left→right.
     const ordered = [...members].sort((a, b) => (Math.abs(a.y - b.y) > 40 ? a.y - b.y : a.x - b.x))
     for (const m of ordered) {
       if (m.type === 'image' || m.type === 'gif') {
         queue.push({ id: m.id, sourceItemId: m.id, type: 'image', src: m.src, label: m.label, width: m.width, height: m.height })
         placed.push({ id: `p_${m.id}`, queueItemId: m.id, zoneId: id })
-      } else if ((m.type === 'note' || m.type === 'comment') && m.content?.trim()) {
+      } else if ((m.type === 'note' || m.type === 'comment' || m.type === 'label') && m.content?.trim()) {
         notes.push({ id: m.id, zoneId: id, kind: m.type, content: m.content, color: m.color })
       }
     }

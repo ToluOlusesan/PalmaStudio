@@ -12,7 +12,7 @@ const initial = {
   items: [],
   selectedIds: [],
   maxZ: 0,
-  tool: 'select', // 'select' | 'pan'
+  tool: 'select', // 'select' | 'pan' | 'link' (drag from an item draws a connector)
   edges: [], // connectors between items: { id, from, to, label? }
   selectedEdgeId: null, // currently-selected connector
   linking: null, // in-progress connector drag: { fromId, x, y } (canvas coords)
@@ -21,6 +21,8 @@ const initial = {
   hoverItemId: null, // item under the pointer (lights its connectors)
   dropTargetGroupId: null, // group highlighted as a drop target during a drag
   draggingItems: false, // true while items are being dragged (hides overlays)
+  dragFrom: null, // { id: {x,y} } pre-drag positions while items are dragged (see groupBoxes)
+  gliding: false, // true while a frame re-flow animates (the board arms its glide transition)
 }
 
 const HISTORY_CAP = 60
@@ -55,20 +57,36 @@ const pickGroupColor = (items) => {
   return best
 }
 
-// Bounding box per group (canvas coords), keyed by groupId. Used for the drop
-// hit-test. `exclude` skips a group (e.g. the one being dragged).
-const groupBoxes = (items, exclude) => {
+// Bounding box per group (canvas coords), keyed by groupId. `exclude` skips a
+// group. `from` ({ id: {x,y} }, the pre-drag positions during an item drag)
+// measures a frame as it was before the drag: dragged members count at their
+// start positions, so the frame holds its shape and "still inside" means
+// inside the frame you picked the item up from. A frame whose members are ALL
+// being dragged is moving as a whole and is left out (it can't be its own
+// drop target).
+export const groupBoxes = (items, exclude, from) => {
+  let staying = null
+  if (from) {
+    staying = new Set()
+    for (const it of items) if (it.groupId && !from[it.id]) staying.add(it.groupId)
+  }
   const m = new Map()
   for (const it of items) {
     if (!it.groupId || it.groupId === exclude) continue
+    let { x, y } = it
+    if (from?.[it.id]) {
+      if (!staying.has(it.groupId)) continue
+      x = from[it.id].x
+      y = from[it.id].y
+    }
     const b = m.get(it.groupId)
     if (b) {
-      b.minX = Math.min(b.minX, it.x)
-      b.minY = Math.min(b.minY, it.y)
-      b.maxX = Math.max(b.maxX, it.x + it.width)
-      b.maxY = Math.max(b.maxY, it.y + it.height)
+      b.minX = Math.min(b.minX, x)
+      b.minY = Math.min(b.minY, y)
+      b.maxX = Math.max(b.maxX, x + it.width)
+      b.maxY = Math.max(b.maxY, y + it.height)
     } else {
-      m.set(it.groupId, { minX: it.x, minY: it.y, maxX: it.x + it.width, maxY: it.y + it.height })
+      m.set(it.groupId, { minX: x, minY: y, maxX: x + it.width, maxY: y + it.height })
     }
   }
   return m
@@ -110,6 +128,8 @@ export const useCanvasStore = create((set, get) => ({
 
   setPan: (panX, panY) => set({ panX, panY }),
   setZoom: (zoom) => set({ zoom }),
+  // Pan + zoom in one update, so a pinch frame costs one board render, not two.
+  setView: (panX, panY, zoom) => set({ panX, panY, zoom }),
   setTool: (tool) => set({ tool }),
 
   // ---- Undo / redo -------------------------------------------------------
@@ -267,14 +287,15 @@ export const useCanvasStore = create((set, get) => ({
       }
     }),
 
+  // A click selects (or Shift-toggles) just that item — frame members too, so
+  // a frame's contents can be rearranged one by one. The frame as a whole is
+  // selected and moved by its title chip (or a marquee, which snaps to frames).
   select: (id, additive = false) =>
     set((s) => {
-      // A click on any grouped item selects (or toggles) the whole group.
-      const mates = withGroupMates(s.items, [id])
-      if (!additive) return { selectedIds: mates, selectedEdgeId: null }
+      if (!additive) return { selectedIds: [id], selectedEdgeId: null }
       const cur = new Set(s.selectedIds)
-      const allIn = mates.every((m) => cur.has(m))
-      mates.forEach((m) => (allIn ? cur.delete(m) : cur.add(m)))
+      if (cur.has(id)) cur.delete(id)
+      else cur.add(id)
       return { selectedIds: [...cur], selectedEdgeId: null }
     }),
 
@@ -313,6 +334,19 @@ export const useCanvasStore = create((set, get) => ({
     set((s) => ({
       edges: s.edges.filter((e) => e.id !== id),
       selectedEdgeId: s.selectedEdgeId === id ? null : s.selectedEdgeId,
+    }))
+  },
+
+  // Break every link touching the given items — one undo step, and a no-op
+  // (no history entry) when none of them is linked.
+  breakLinks: (ids) => {
+    const kill = new Set(ids || [])
+    const { edges } = get()
+    if (!edges.some((e) => kill.has(e.from) || kill.has(e.to))) return
+    get().pushHistory()
+    set((s) => ({
+      edges: s.edges.filter((e) => !kill.has(e.from) && !kill.has(e.to)),
+      selectedEdgeId: null,
     }))
   },
 
@@ -408,6 +442,20 @@ export const useCanvasStore = create((set, get) => ({
     if (groupLayout && groupLayout !== 'free') get().arrangeGroup(groupId)
   },
 
+  // Dragged out of their frame: drop the frame tags without dissolving what's
+  // left. No history — it rides on the drag's undo entry.
+  releaseFromGroup: (ids) => {
+    const sel = new Set(ids || [])
+    if (!sel.size) return
+    set((s) => ({
+      items: s.items.map((it) =>
+        sel.has(it.id) && it.groupId
+          ? { ...it, groupId: undefined, groupColor: undefined, groupName: undefined, groupLayout: undefined }
+          : it
+      ),
+    }))
+  },
+
   // ---- Frames (groups with a layout) ------------------------------------
   // Set a frame's layout and arrange it once (one undo step). 'free' just
   // records the choice — members stay where they are.
@@ -418,10 +466,10 @@ export const useCanvasStore = create((set, get) => ({
     get().arrangeGroup(groupId)
   },
   // Re-apply a frame's stored layout (no history: callers already pushed).
-  arrangeGroup: (groupId) => {
+  arrangeGroup: (groupId, origin) => {
     const members = get().items.filter((it) => it.groupId === groupId)
     const mode = members[0]?.groupLayout || 'free'
-    const patches = arrangeFrame(members, mode)
+    const patches = arrangeFrame(members, mode, origin)
     if (patches.length) {
       get().updateItems(patches)
       get().clearFrameOverlap(groupId)
@@ -593,9 +641,10 @@ export const useCanvasStore = create((set, get) => ({
 
   // Drop hit-test: the id of the group whose padded box contains (x,y),
   // excluding `exclude` (the dragged item's own group). null if none.
-  groupAt: (x, y, exclude) => {
+  // `from`: pre-drag positions during an item drag (see groupBoxes).
+  groupAt: (x, y, exclude, from) => {
     const PAD = 20 // = the frame's drawn padding, so the whole tint is a target
-    for (const [gid, b] of groupBoxes(get().items, exclude)) {
+    for (const [gid, b] of groupBoxes(get().items, exclude, from)) {
       if (x >= b.minX - PAD && x <= b.maxX + PAD && y >= b.minY - PAD && y <= b.maxY + PAD) {
         return gid
       }
@@ -607,8 +656,24 @@ export const useCanvasStore = create((set, get) => ({
   setDropTarget: (groupId) =>
     set((s) => (s.dropTargetGroupId === groupId ? {} : { dropTargetGroupId: groupId })),
 
-  setDraggingItems: (v) =>
-    set((s) => (s.draggingItems === v ? {} : { draggingItems: v })),
+  setDraggingItems: (v, from = null) =>
+    set((s) => (s.draggingItems === v && s.dragFrom === from ? {} : { draggingItems: v, dragFrom: v ? from : null })),
+  setGliding: (v) => set((s) => (s.gliding === v ? {} : { gliding: v })),
+
+  // Drop a label that was never written. If it's the newest change, its
+  // creation's undo entry goes too, so Ctrl Z doesn't bring back an invisible
+  // empty label.
+  discardItem: (id) =>
+    set((s) => {
+      const top = s.past[s.past.length - 1]
+      const fresh = top && !top.items.some((it) => it.id === id) && top.items.length === s.items.length - 1
+      return {
+        items: s.items.filter((it) => it.id !== id),
+        selectedIds: s.selectedIds.filter((x) => x !== id),
+        edges: s.edges.filter((e) => e.from !== id && e.to !== id),
+        ...(fresh ? { past: s.past.slice(0, -1) } : {}),
+      }
+    }),
 
   // Serialisable snapshot for the session file.
   snapshot: () => {
@@ -617,11 +682,17 @@ export const useCanvasStore = create((set, get) => ({
     // we never write them to disk. The item keeps its path, label, geometry and
     // poster, and reloads as a missing-file placeholder rather than a dead link.
     // Stable refs (data:, asset:) are persisted untouched.
-    const persisted = items.map((it) =>
-      typeof it.src === 'string' && it.src.startsWith('blob:')
-        ? { ...it, src: undefined, missing: true }
-        : it
-    )
-    return { panX, panY, zoom, items: persisted, maxZ, edges: edges.map(({ fresh, ...e }) => e) }
+    // A label still being written when the window closes has no text yet —
+    // there's nothing to keep, so it isn't saved (nor are links to it).
+    const blank = new Set(items.filter((it) => it.type === 'label' && !String(it.content || '').trim()).map((it) => it.id))
+    const persisted = items
+      .filter((it) => !blank.has(it.id))
+      .map((it) =>
+        typeof it.src === 'string' && it.src.startsWith('blob:')
+          ? { ...it, src: undefined, missing: true }
+          : it
+      )
+    const keptEdges = edges.filter((e) => !blank.has(e.from) && !blank.has(e.to))
+    return { panX, panY, zoom, items: persisted, maxZ, edges: keptEdges.map(({ fresh, ...e }) => e) }
   },
 }))

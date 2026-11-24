@@ -43,7 +43,7 @@
 }
 
 /* Canonical CSS variables for inline / dynamic use (canvas transforms,
-   dot grid, borders that Tailwind utilities don't cover cleanly). */
+   borders that Tailwind utilities don't cover cleanly). */
 :root {
   color-scheme: light;
 
@@ -74,12 +74,9 @@
   --warning-bg: rgba(10, 10, 10, 0.06);
   --warning-border: rgba(10, 10, 10, 0.2);
 
-  /* Ruled-paper lines for the Scratchpad (notebook quirk). */
-  --rule-line: rgba(58, 110, 180, 0.26);
-  --rule-margin: rgba(200, 90, 96, 0.38);
-
-  /* Canvas dot-grid colour (Dump + Focus boards) — a token so it inverts in dark. */
-  --grid-dot: rgba(10, 10, 10, 0.09);
+  /* Ruled-paper lines for Notes — monochrome: black rules on the white page. */
+  --rule-line: rgba(10, 10, 10, 0.16);
+  --rule-margin: rgba(10, 10, 10, 0.34);
 
   /* Connector lines — dark ink on the light board, near-white on the dark one. */
   --connector: rgba(10, 10, 10, 0.42);
@@ -138,14 +135,10 @@
   --warning-bg: rgba(255, 255, 255, 0.08);
   --warning-border: rgba(255, 255, 255, 0.24);
 
-  /* Ruled lines — pushed brighter + more saturated than the light values, since
-     the same faint tint nearly vanishes against a near-black page. */
-  --rule-line: rgba(94, 156, 255, 0.55);
-  --rule-margin: rgba(255, 92, 102, 0.6);
-
-  /* Dots go light on the dark board so the grid stays visible. On #151515 the
-     old 0.07 white read as almost nothing — this is nudged up to compensate. */
-  --grid-dot: rgba(255, 255, 255, 0.085);
+  /* Ruled lines — white rules on the black page, a touch stronger than the
+     light values since a faint line nearly vanishes against near-black. */
+  --rule-line: rgba(255, 255, 255, 0.2);
+  --rule-margin: rgba(255, 255, 255, 0.4);
 
   /* Connectors go near-white so they read against the dark canvas. */
   --connector: rgba(255, 255, 255, 0.62);
@@ -164,15 +157,6 @@
 :root.dark ::selection {
   background: rgba(255, 255, 255, 0.22);
   color: var(--ink);
-}
-
-/* Paper grain on the #151515 base: unlike pure black, `overlay` has real
-   luminance to work with here, so it adds both light and dark fleck the way it
-   does on paper — closer to the light theme's `multiply` feel than the flatter
-   `screen` trick pure black needed. */
-:root.dark .canvas-grain::before {
-  mix-blend-mode: overlay;
-  opacity: 0.42;
 }
 
 * {
@@ -214,38 +198,6 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #c2c2c2;
   background-clip: padding-box;
-}
-
-/* The infinite dot grid on the Dump Board. The board element drives the
-   real (pan/zoom-tracked) grid via inline styles; this class is the static
-   fallback for any plain dotted surface. */
-.dot-grid {
-  background-color: var(--bg);
-  background-image: radial-gradient(
-    circle,
-    rgba(10, 10, 10, 0.09) 1px,
-    transparent 1px
-  );
-  background-size: 22px 22px;
-}
-
-/* Paper grain — a faint, static fractal-noise tile multiplied over the dot
-   grid so the canvas reads like paper, not glass. Lives as a ::before on the
-   board background layer: above the dot grid (the element's own background),
-   below all content (cards/connectors paint later in DOM order). Kept screen-
-   static on purpose — the spec warns that re-positioning the grain each pan
-   frame forces a repaint, and at this opacity a static tile is indistinguishable
-   from one that tracks the canvas. */
-.canvas-grain::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0.38;
-  mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
-  background-size: 200px 200px;
 }
 
 /* Frosted floating bar — for control overlays that sit ON TOP of media (video
@@ -571,8 +523,8 @@ body {
   text-underline-offset: 2px;
 }
 
-/* Notebook ruled paper — a paper quirk for the Scratchpad. Blue horizontal
-   rules you write on, plus a pink margin line whose gutter holds the list
+/* Notebook ruled paper — a paper quirk for Notes. Ink horizontal rules you
+   write on (black on white, white on black), plus a margin line whose gutter holds the list
    markers. Line-height is locked to the rule spacing and block margins collapse
    to 0 so every line of text lands on a rule (like a real notebook). Colours are
    tokens, so they dim politely in dark mode. */
@@ -580,7 +532,7 @@ body {
   --rule-h: 28px;
   line-height: var(--rule-h);
   /* Top padding is one rule tall so the first line still lands on a line; left
-     padding clears the margin gutter (pink line ~48px). The ruled background
+     padding clears the margin gutter (margin line ~48px). The ruled background
      fills the whole element — full width and full height (see min-h-full in the
      component) — so the page reads as one continuous sheet, not a section. */
   padding: 28px 44px 48px 66px;
@@ -616,7 +568,7 @@ body {
   margin-bottom: 0;
   line-height: calc(var(--rule-h) * 2);
 }
-/* Lists: markers live in the LEFT margin (left of the pink line). Rendered via
+/* Lists: markers live in the LEFT margin (left of the margin line). Rendered via
    counters + an absolutely-positioned ::before so we can place them precisely in
    the gutter rather than beside the text. */
 .scratch-lined ol,
@@ -788,8 +740,22 @@ input:focus {
   transition: left 300ms cubic-bezier(0.22, 1, 0.36, 1), top 300ms cubic-bezier(0.22, 1, 0.36, 1),
     width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.frame-title { transition: background-color 120ms; }
-.frame-title:hover { background: var(--surface-2); }
+/* The title chip carries the frame's colour as a soft tint so a frame reads
+   as coloured from its label too, not just its outline. */
+.frame-title {
+  background: color-mix(in srgb, var(--frame-c, #8a8a8a) 16%, var(--surface));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--frame-c, #8a8a8a) 45%, transparent);
+  transition: background-color 120ms;
+}
+.frame-title:hover { background: color-mix(in srgb, var(--frame-c, #8a8a8a) 26%, var(--surface)); }
+
+/* Rail tooltip: vertically centred on its button, nudges out on hover. */
+.dock-tip { transform: translate(-50%, 4px); transition: opacity 120ms ease, transform 120ms ease; }
+.group\/dock:hover .dock-tip { transform: translate(-50%, 0); }
+
+/* A label at rest has no card; a faint outline on hover shows it's an object. */
+.label-rest { transition: box-shadow 120ms ease; }
+.group:hover > .label-rest { box-shadow: 0 0 0 1px var(--border-2); }
 
 @media (prefers-reduced-motion: reduce) {
   .frame-box { transition: none !important; }
@@ -799,6 +765,3 @@ input:focus {
 @keyframes connector-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .connector-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: connector-draw 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 
-/* Compare view rises in from the board. */
-@keyframes compare-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.compare-in { animation: compare-in 220ms cubic-bezier(0.22, 1, 0.36, 1); }

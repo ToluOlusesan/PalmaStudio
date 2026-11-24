@@ -137,7 +137,7 @@ export const useProjectStore = create((set, get) => ({
     for (const s of sessions) {
       if (!s || !s.id) continue
       sessionIO.cacheSession(s) // localStorage cache (no disk write-back)
-      const images = (s.modules?.dumpboard?.items || []).filter((it) => it.type !== 'note')
+      const images = (s.modules?.dumpboard?.items || []).filter((it) => it.type !== 'note' && it.type !== 'label')
       const summary = {
         id: s.id,
         name: s.name || 'Untitled',

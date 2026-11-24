@@ -1,60 +1,35 @@
 import { useRef } from 'react'
 import {
-  Cursor, Hand, Image as ImageIcon, VideoCamera, NotePencil, ChatCircle,
-  SquaresFour, Export,
+  Cursor, Hand, TextT, NotePencil, ChatCircle, UploadSimple, Broom, Export,
 } from '@phosphor-icons/react'
 import { useCanvasStore } from '../../store/canvasStore.js'
 
-// Vibrant, distinct hue per tool — the one deliberate splash of colour in the
-// monochrome shell, so the dock reads at a glance.
-const TOOL_COLORS = {
-  select: '#3B82F6', // blue
-  pan: '#22C55E', // green
-  photo: '#F59E0B', // amber
-  video: '#EC4899', // pink
-  note: '#EF4444', // red
-  comment: '#8B5CF6', // violet
-  tidy: '#14B8A6', // teal
-  export: '#6366F1', // indigo
+function Sep() {
+  return <span className="w-px h-5 mx-1 bg-[var(--border)] shrink-0" />
 }
 
-function Sep({ big = false }) {
-  return <span className={`w-px ${big ? 'h-7' : 'h-5'} mx-1 bg-[var(--border)] shrink-0`} />
-}
-
-// One muted hue per tool so the bar reads at a glance. The glyph carries the
-// colour; the label stays neutral ink. When a tool is active it becomes a solid
-// ink chip with a light glyph, so the colour only shows in the resting state.
-// `big` is the roomier size used by the floating ToolDock; the slim top-bar
-// Export keeps the default.
-function ToolBtn({ icon: Icon, label, active, onClick, color, big = false, className = '', children }) {
-  const h = big ? 'h-10' : 'h-7'
-  const pad = children ? (big ? 'px-3.5' : 'px-2.5') : big ? 'px-2.5' : 'px-2'
-  const text = big ? 'text-[13px]' : 'text-[12px]'
-  const gap = big ? 'gap-2' : 'gap-1.5'
-  // Concentric with the dock pill: pill radius (20) − pill padding (8) = 12.
-  const radius = big ? 'rounded-xl' : 'rounded-lg'
+// Monochrome: glyphs inherit the button ink (ink-2 at rest, ink on hover). An
+// active tool becomes a solid ink chip with a light glyph.
+function ToolBtn({ icon: Icon, label, active, onClick, className = '', children }) {
   return (
     <button
       onClick={onClick}
       title={label}
       aria-label={label}
-      className={`inline-flex items-center ${gap} ${h} ${pad} ${radius} ${text} transition-colors duration-[120ms] ` +
+      className={`inline-flex items-center gap-1.5 h-7 ${children ? 'px-2.5' : 'px-2'} rounded-lg text-[12px] transition-colors duration-[120ms] ` +
         (active
           ? 'bg-accent text-accent-fg font-medium border-[0.5px] border-transparent'
           : 'text-ink-2 hover:bg-surface-3 hover:text-ink border-[0.5px] border-transparent') +
         ` ${className}`}
     >
-      {Icon && (
-        <Icon size={big ? 22 : 16} weight="regular" style={!active && color ? { color } : undefined} />
-      )}
+      {Icon && <Icon size={16} weight="regular" />}
       {children}
     </button>
   )
 }
 
-// Slim top strip — export lives here now (icon + label), plus the item count.
-// The drawing tools moved down into the floating ToolDock (see below).
+// Slim top strip — export lives here (icon + label), plus the item count. The
+// drawing tools float in the dock on the board's bottom edge (ToolDock, below).
 export default function CanvasToolbar({ count, onExport }) {
   return (
     <div
@@ -66,23 +41,57 @@ export default function CanvasToolbar({ count, onExport }) {
         {count} {count === 1 ? 'item' : 'items'}
       </span>
       <Sep />
-      <ToolBtn icon={Export} label="Export board" color={TOOL_COLORS.export} onClick={onExport}>
+      <ToolBtn icon={Export} label="Export board" onClick={onExport}>
         Export
       </ToolBtn>
     </div>
   )
 }
 
-// Floating drawing-tool dock — pinned bottom-centre over the canvas. Holds the
-// selection/pan tools and the add-content actions. Sits where the zoom pill
-// used to live; zoom is now the vertical stack at the bottom-right.
-export function ToolDock({ onAddNote, onAddComment, onAddFiles, onTidy, extra }) {
+// One dock button: a 40px square with the name (and shortcut) in a tooltip
+// that rises above it — the dock sits on the board's bottom edge, so up is the
+// only direction with room.
+export function DockBtn({ icon: Icon, label, hint, active, onClick }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={label}
+      aria-pressed={active ?? undefined}
+      className={`group/dock relative grid place-items-center w-10 h-10 rounded-xl transition-colors duration-[120ms] ` +
+        (active ? 'bg-accent text-accent-fg' : 'text-ink-2 hover:bg-[var(--sand-hover)] hover:text-ink')}
+    >
+      <Icon size={20} weight="regular" />
+      <DockTip label={label} hint={hint} />
+    </button>
+  )
+}
+
+function DockTip({ label, hint }) {
+  return (
+    <span
+      className="dock-tip pointer-events-none absolute bottom-full left-1/2 mb-2.5 z-50 flex items-center gap-2 whitespace-nowrap rounded-md px-2 py-1 text-[11px] bg-surface-3 text-ink border-[0.5px] border-[var(--border-2)] opacity-0 group-hover/dock:opacity-100"
+      style={{ boxShadow: 'var(--shadow-soft)' }}
+    >
+      {label}
+      {hint && <span className="text-ink-3">{hint}</span>}
+    </span>
+  )
+}
+
+function DockSep() {
+  return <span className="w-px h-6 mx-1 bg-[var(--border-2)] shrink-0" />
+}
+
+// The Board's tools as a frosted dock floating on the canvas's bottom edge
+// (where a hand already rests on a canvas tool): the pointer modes (Select /
+// Pan), the things you can put on the board, then Tidy — a solid, captioned
+// chip so the one-click clean-up is impossible to miss. (Connecting items is
+// the dot above each card, or the L key.)
+export function ToolDock({ onAddLabel, onAddNote, onAddComment, onAddFiles, onTidy, extra }) {
   const tool = useCanvasStore((s) => s.tool)
   const setTool = useCanvasStore((s) => s.setTool)
-  const photoRef = useRef(null)
-  const videoRef = useRef(null)
+  const fileRef = useRef(null)
 
-  const pickFiles = (ref) => ref.current?.click()
   const onFiles = (e) => {
     if (e.target.files?.length) onAddFiles?.(e.target.files)
     e.target.value = ''
@@ -91,27 +100,34 @@ export function ToolDock({ onAddNote, onAddComment, onAddFiles, onTidy, extra })
   return (
     <div
       data-tut="dump-toolbar"
-      className="pop-in glass-bar absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 rounded-[20px] p-2"
+      className="pop-in glass-bar absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 rounded-[18px] p-1.5"
       onMouseDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
     >
-      <ToolBtn big icon={Cursor} label="Select" color={TOOL_COLORS.select} active={tool === 'select'} onClick={() => setTool('select')} />
-      <ToolBtn big icon={Hand} label="Pan" color={TOOL_COLORS.pan} active={tool === 'pan'} onClick={() => setTool('pan')} />
-      <Sep big />
-      <ToolBtn big icon={ImageIcon} label="Add photo" color={TOOL_COLORS.photo} onClick={() => pickFiles(photoRef)} />
-      <ToolBtn big icon={VideoCamera} label="Add video" color={TOOL_COLORS.video} onClick={() => pickFiles(videoRef)} />
-      <ToolBtn big icon={NotePencil} label="Add note" color={TOOL_COLORS.note} onClick={onAddNote} />
-      <ToolBtn big icon={ChatCircle} label="Add comment" color={TOOL_COLORS.comment} onClick={onAddComment} />
-      <Sep big />
-      <ToolBtn big icon={SquaresFour} label="Tidy" color={TOOL_COLORS.tidy} onClick={onTidy}>Tidy</ToolBtn>
+      <DockBtn icon={Cursor} label="Select" hint="V" active={tool === 'select'} onClick={() => setTool('select')} />
+      <DockBtn icon={Hand} label="Pan" hint="H · Space" active={tool === 'pan'} onClick={() => setTool('pan')} />
+      <DockSep />
+      <DockBtn icon={TextT} label="Label" hint="Double-click" onClick={onAddLabel} />
+      <DockBtn icon={NotePencil} label="Note" onClick={onAddNote} />
+      <DockBtn icon={ChatCircle} label="Comment" onClick={onAddComment} />
+      <DockBtn icon={UploadSimple} label="Import photo or video" onClick={() => fileRef.current?.click()} />
+      <DockSep />
+      <button
+        onClick={onTidy}
+        aria-label="Tidy the board"
+        className="group/dock relative flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-accent text-accent-fg text-[12px] font-medium transition-[opacity,transform] duration-[120ms] hover:opacity-90 active:scale-95"
+      >
+        <Broom size={18} weight="regular" />
+        Tidy
+        <DockTip label="Pack the board into tidy rows" />
+      </button>
       {extra && (
         <>
-          <Sep big />
+          <DockSep />
           {extra}
         </>
       )}
-
-      <input ref={photoRef} type="file" accept="image/*" multiple className="hidden" onChange={onFiles} />
-      <input ref={videoRef} type="file" accept="video/*" multiple className="hidden" onChange={onFiles} />
+      <input ref={fileRef} type="file" accept="image/*,video/*" multiple className="hidden" onChange={onFiles} />
     </div>
   )
 }

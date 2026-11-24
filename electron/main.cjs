@@ -335,8 +335,9 @@ ipcMain.handle('copy-asset', async (_e, srcPath, targetDir, rel) => {
 
 // Remux a container Chromium can't demux (MPEG-TS) or whose audio it can't
 // decode (AC3/DTS in MKV) into a faststart MP4 next to the original. Video is
-// stream-copied (fast, lossless); audio is re-encoded to AAC. Uses the bundled
-// ffmpeg-static binary when packaged, else an ffmpeg on PATH; null if neither.
+// stream-copied (fast, lossless); audio is re-encoded to AAC. Uses the
+// bundled ffmpeg-static binary (a dependency since 1.4.4, unpacked from the
+// asar), else an ffmpeg on PATH; null if neither.
 function ffmpegBinary() {
   try {
     const p = require('ffmpeg-static')

@@ -22,9 +22,8 @@ export default function App() {
   const darkMode = useSettingsStore((s) => s.darkMode)
 
   // App-wide dark theme: mirror the persisted setting onto <html> so every
-  // token-based surface flips. This is user-controlled (sidebar switch) and
-  // sticky across routes — the Focus board only *dims* (see MoodBoard), it no
-  // longer forces a theme change, so navigating never flashbangs.
+  // token-based surface flips. User-controlled (sidebar / project top-bar switch)
+  // and sticky across routes, so navigating never flashbangs.
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode)
   }, [darkMode])
