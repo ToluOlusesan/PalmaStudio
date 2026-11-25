@@ -162,7 +162,7 @@ function ProjectChrome({ bg = CANVAS }) {
   )
 }
 
-// The Board's floating tool dock: Select (active), Pan | Label, Note, Comment,
+// The Board's floating tool dock: Select (active), Pan | Label, Note, Palette,
 // Import | the solid Tidy chip.
 function BoardDock() {
   const y = 246
@@ -182,7 +182,10 @@ function BoardDock() {
       {sep(x0 + 42)}
       <text x={x0 + 53} y={y + 3.5} fontSize="10" textAnchor="middle" fill={INK} fillOpacity="0.7">T</text>
       {btn(x0 + 71, IC.notePencil)}
-      {btn(x0 + 89, IC.chat)}
+      {/* palette: three swatch dots */}
+      <circle cx={x0 + 86} cy={y - 2} r="2.2" fill="#FF6B9A" />
+      <circle cx={x0 + 92} cy={y - 2} r="2.2" fill="#FFD43B" />
+      <circle cx={x0 + 89} cy={y + 3} r="2.2" fill="#4DABF7" />
       {btn(x0 + 107, IC.export)}
       {sep(x0 + 118)}
       <g className="tc-fx tc-pulse">

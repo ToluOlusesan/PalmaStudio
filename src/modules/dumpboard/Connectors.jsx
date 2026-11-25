@@ -11,7 +11,7 @@ import { connectorGeometry, pointAt, nearestT } from '../../utils/connectorPath.
 const hitItem = (p, exclude) =>
   useCanvasStore
     .getState()
-    .items.filter((it) => it.id !== exclude && it.type !== 'comment' && p.x >= it.x && p.x <= it.x + it.width && p.y >= it.y && p.y <= it.y + it.height)
+    .items.filter((it) => it.id !== exclude && p.x >= it.x && p.x <= it.x + it.width && p.y >= it.y && p.y <= it.y + it.height)
     .sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0))[0]
 
 const toCanvas = (ev) => {

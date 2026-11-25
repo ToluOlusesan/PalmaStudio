@@ -1,4 +1,5 @@
 import { GROUP_COLORS } from '../store/canvasStore.js'
+import { migrateItems } from './migrateItems.js'
 
 // Board groups ("frames") expressed in the legacy Focus shape — zones / placed /
 // queue / notes — so the styled Focus PDF + Process Brief exporters keep working
@@ -35,6 +36,7 @@ function nearestGroupColor(hex) {
 }
 
 export function framesAsZones(items = []) {
+  items = migrateItems(items)
   const groups = new Map()
   for (const it of items) {
     if (!it.groupId || it.placeholder) continue
@@ -59,7 +61,7 @@ export function framesAsZones(items = []) {
       if (m.type === 'image' || m.type === 'gif') {
         queue.push({ id: m.id, sourceItemId: m.id, type: 'image', src: m.src, label: m.label, width: m.width, height: m.height })
         placed.push({ id: `p_${m.id}`, queueItemId: m.id, zoneId: id })
-      } else if ((m.type === 'note' || m.type === 'comment' || m.type === 'label') && m.content?.trim()) {
+      } else if ((m.type === 'note' || m.type === 'label') && m.content?.trim()) {
         notes.push({ id: m.id, zoneId: id, kind: m.type, content: m.content, color: m.color })
       }
     }

@@ -16,14 +16,14 @@ import { processBriefPdf } from '../utils/focusExport.js'
 // as the canvas draws them (frames, labels, links); every target takes a
 // light/dark output theme, defaulting to the app's current one.
 const TARGETS = [
-  { key: 'dumpboard', title: 'Board', sub: 'The whole canvas, as it looks' },
+  { key: 'board', title: 'Board', sub: 'The whole canvas, as it looks' },
   { key: 'frames', title: 'Frames', sub: 'Chosen frames · one PDF page each' },
-  { key: 'brief', title: 'Process Brief', sub: 'Frames → sequence → notes' },
+  { key: 'brief', title: 'Process Brief', sub: 'Frames, then the Storyboard and Notes' },
 ]
 
 export default function ExportModal({ open, onClose, context }) {
   // Pre-select the Board, or the Brief when opened from the Storyboard.
-  const [sel, setSel] = useState(context === 'storyboard' ? 'brief' : 'dumpboard')
+  const [sel, setSel] = useState(context === 'storyboard' ? 'brief' : 'board')
   const [format, setFormat] = useState('png')
   const [scale, setScale] = useState(2)
   const darkMode = useSettingsStore((s) => s.darkMode)
@@ -32,7 +32,7 @@ export default function ExportModal({ open, onClose, context }) {
   const [boardTheme, setBoardTheme] = useState(appTheme)
   const [busy, setBusy] = useState(false)
   const [ddOpen, setDdOpen] = useState(false)
-  const [includeDump, setIncludeDump] = useState(false)
+  const [includeBoard, setIncludeBoard] = useState(false)
   const [includeStoryboard, setIncludeStoryboard] = useState(true)
   const [includeNotes, setIncludeNotes] = useState(true)
   const [previewUrl, setPreviewUrl] = useState(null)
@@ -43,40 +43,40 @@ export default function ExportModal({ open, onClose, context }) {
   // you want to share instead of the whole board every time.
   const panels = useStoryboardStore((s) => s.panels)
   const session = useSessionStore((s) => s.session)
-  const boardItems = session?.modules?.dumpboard?.items
-  const zones = useMemo(() => framesAsZones(boardItems).zones, [boardItems])
+  const boardList = session?.modules?.dumpboard?.items
+  const frames = useMemo(() => framesAsZones(boardList).zones, [boardList])
   const hasNotes = !!session?.modules?.scratchpad?.content?.trim()
-  const hasDump = !!session?.modules?.dumpboard?.items?.length
-  const [zoneSel, setZoneSel] = useState(() => new Set())
+  const hasBoard = !!session?.modules?.dumpboard?.items?.length
+  const [frameSel, setFrameSel] = useState(() => new Set())
 
   useEffect(() => {
     if (!open) return
     useSessionStore.getState().flush()
-    setSel(context === 'storyboard' ? 'brief' : 'dumpboard')
+    setSel(context === 'storyboard' ? 'brief' : 'board')
     setFormat('png')
     setScale(2)
     setBriefTheme(useSettingsStore.getState().darkMode ? 'dark' : 'light')
     setBoardTheme(useSettingsStore.getState().darkMode ? 'dark' : 'light')
-    setIncludeDump(false)
+    setIncludeBoard(false)
     setIncludeStoryboard(true)
     setIncludeNotes(true)
     setPreviewUrl(null)
     setError(null)
     setDdOpen(false)
-    setZoneSel(new Set(framesAsZones(useSessionStore.getState().session?.modules?.dumpboard?.items).zones.map((z) => z.id)))
+    setFrameSel(new Set(framesAsZones(useSessionStore.getState().session?.modules?.dumpboard?.items).zones.map((f) => f.id)))
   }, [open, context])
 
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }, [previewUrl])
 
-  const toggleZone = (id) =>
-    setZoneSel((prev) => {
+  const toggleFrame = (id) =>
+    setFrameSel((prev) => {
       const next = new Set(prev)
       next.has(id) ? next.delete(id) : next.add(id)
       return next
     })
-  const allZonesOn = zones.length > 0 && zones.every((z) => zoneSel.has(z.id))
-  const toggleAllZones = () =>
-    setZoneSel(allZonesOn ? new Set() : new Set(zones.map((z) => z.id)))
+  const allFramesOn = frames.length > 0 && frames.every((f) => frameSel.has(f.id))
+  const toggleAllFrames = () =>
+    setFrameSel(allFramesOn ? new Set() : new Set(frames.map((f) => f.id)))
 
   useEffect(() => {
     if (!open) return
@@ -109,15 +109,15 @@ export default function ExportModal({ open, onClose, context }) {
     const story = useStoryboardStore.getState()
     return processBriefPdf({
       projectName: sess?.name || 'Untitled',
-      dumpItems: sess?.modules?.dumpboard?.items || [],
-      dumpEdges: sess?.modules?.dumpboard?.edges || [],
+      boardItems: sess?.modules?.dumpboard?.items || [],
+      boardEdges: sess?.modules?.dumpboard?.edges || [],
       zones: fs.zones,
       placed: fs.placed,
       queue: fs.queue,
       notes: fs.notes,
       storyboard: { aspect: story.aspect, panels: story.panels },
       scratchpad: sess?.modules?.scratchpad?.content || '',
-      includeDump,
+      includeBoard,
       includeStoryboard,
       includeNotes,
       theme: briefTheme,
@@ -142,8 +142,8 @@ export default function ExportModal({ open, onClose, context }) {
     try {
       useSessionStore.getState().flush()
       const sess = useSessionStore.getState().session
-      const dumpItems = sess?.modules?.dumpboard?.items || []
-      const dumpEdges = sess?.modules?.dumpboard?.edges || []
+      const boardItems = sess?.modules?.dumpboard?.items || []
+      const boardEdges = sess?.modules?.dumpboard?.edges || []
       const base = fileBase(sess?.name)
       const opts = { theme: boardTheme }
       const PDF = [{ name: 'PDF', extensions: ['pdf'] }]
@@ -151,17 +151,17 @@ export default function ExportModal({ open, onClose, context }) {
       let out = null
       let saved = null
 
-      if (sel === 'dumpboard') {
+      if (sel === 'board') {
         out = format === 'pdf'
-          ? await boardToPdfDataUri(dumpItems, dumpEdges, scale, opts)
-          : await exportBoardImage(dumpItems, dumpEdges, scale, opts)
+          ? await boardToPdfDataUri(boardItems, boardEdges, scale, opts)
+          : await exportBoardImage(boardItems, boardEdges, scale, opts)
         if (out) saved = await saveDataUrl(`${base}-board.${format}`, out, format === 'pdf' ? PDF : PNG)
       } else if (sel === 'frames') {
         // Only the chosen frames, in board order.
-        const picked = zones.filter((z) => zoneSel.has(z.id)).map((z) => z.id)
+        const picked = frames.filter((f) => frameSel.has(f.id)).map((f) => f.id)
         out = format === 'pdf'
-          ? await framesToPdfDataUri(dumpItems, dumpEdges, picked, scale, opts)
-          : await exportFramesImage(dumpItems, dumpEdges, picked, scale, opts)
+          ? await framesToPdfDataUri(boardItems, boardEdges, picked, scale, opts)
+          : await exportFramesImage(boardItems, boardEdges, picked, scale, opts)
         if (out) saved = await saveDataUrl(`${base}-frames.${format}`, out, format === 'pdf' ? PDF : PNG)
       } else {
         out = await makeBrief()
@@ -311,35 +311,35 @@ export default function ExportModal({ open, onClose, context }) {
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[10px] uppercase tracking-[0.1em] text-ink-3 font-semibold">Include in brief</span>
                   <p className="text-[11px] text-ink-3 leading-relaxed mb-1">
-                    Frames and the sequence lead the document.
+                    Each frame gets a page first, with its notes.
                   </p>
                   <BriefOption label={`Storyboard${panels.length ? ` · ${panels.length} shots` : ''}`} checked={includeStoryboard} disabled={!panels.length} onChange={setIncludeStoryboard} />
-                  <BriefOption label="Project Notes" checked={includeNotes} disabled={!hasNotes} onChange={setIncludeNotes} />
-                  <BriefOption label="Board appendix" checked={includeDump} disabled={!hasDump} onChange={setIncludeDump} />
+                  <BriefOption label="Notes" checked={includeNotes} disabled={!hasNotes} onChange={setIncludeNotes} />
+                  <BriefOption label="The whole board, at the end" checked={includeBoard} disabled={!hasBoard} onChange={setIncludeBoard} />
                 </div>
               )}
 
               {/* Frame picker — choose which frames make it into the export. */}
-              {sel === 'frames' && zones.length === 0 && (
+              {sel === 'frames' && frames.length === 0 && (
                 <p className="text-[12px] text-ink-3 leading-relaxed">
                   No frames on this board yet. Select some references and press Ctrl G to frame them.
                 </p>
               )}
-              {sel === 'frames' && zones.length > 0 && (
+              {sel === 'frames' && frames.length > 0 && (
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] uppercase tracking-[0.1em] text-ink-3 font-semibold">Frames</span>
-                    <button onClick={toggleAllZones} className="text-[11px] text-ink-3 hover:text-ink transition-colors">
-                      {allZonesOn ? 'Clear all' : 'Select all'}
+                    <button onClick={toggleAllFrames} className="text-[11px] text-ink-3 hover:text-ink transition-colors">
+                      {allFramesOn ? 'Clear all' : 'Select all'}
                     </button>
                   </div>
                   <div className="flex flex-col gap-0.5 max-h-[168px] overflow-y-auto -mx-1 px-1">
-                    {zones.map((z) => {
-                      const on = zoneSel.has(z.id)
+                    {frames.map((f) => {
+                      const on = frameSel.has(f.id)
                       return (
                         <button
-                          key={z.id}
-                          onClick={() => toggleZone(z.id)}
+                          key={f.id}
+                          onClick={() => toggleFrame(f.id)}
                           className="flex items-center gap-2.5 text-left rounded-md px-2 py-1.5 hover:bg-[var(--sand-hover)] transition-colors"
                         >
                           <span
@@ -351,8 +351,8 @@ export default function ExportModal({ open, onClose, context }) {
                           >
                             {on && <Check size={11} weight="bold" style={{ color: 'var(--accent-fg)' }} />}
                           </span>
-                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: z.hex }} />
-                          <span className="text-[13px] text-ink truncate">{z.name === 'Frame' ? 'Untitled frame' : z.name}</span>
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: f.hex }} />
+                          <span className="text-[13px] text-ink truncate">{f.name === 'Frame' ? 'Untitled frame' : f.name}</span>
                         </button>
                       )
                     })}
@@ -379,7 +379,7 @@ export default function ExportModal({ open, onClose, context }) {
               )}
               <button
                 onClick={run}
-                disabled={busy || (sel === 'frames' && zoneSel.size === 0)}
+                disabled={busy || (sel === 'frames' && frameSel.size === 0)}
                 className="h-8 px-4 rounded-md text-[12px] font-medium bg-accent text-accent-fg hover:opacity-90 disabled:opacity-50 transition-opacity"
               >
                 {busy ? 'Exporting…' : 'Export'}

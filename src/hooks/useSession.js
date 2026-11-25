@@ -19,7 +19,8 @@ function recordSnapshot(projectId) {
   if (!session || session.id !== projectId) return
   const items = session.modules?.dumpboard?.items || []
   if (items.length === 0) return
-  const refCount = items.filter((it) => it.type !== 'note' && it.type !== 'label').length
+  // References are pictures and clips — not notes, labels or colour swatches.
+  const refCount = items.filter((it) => it.type === 'image' || it.type === 'video').length
   useProjectStore.getState().updateProject(projectId, { refCount })
 
   captureBoard(items).then((thumbnail) => {

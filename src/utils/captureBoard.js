@@ -5,6 +5,7 @@
 
 import { cropSourceRect } from './cropGeometry.js'
 import { connectorGeometry, pointAt } from './connectorPath.js'
+import { migrateItems, inkOn } from './migrateItems.js'
 
 const BG = '#f5f5f5'
 const MAX = 480 // longest edge of the output thumbnail
@@ -233,44 +234,53 @@ function wrapText(ctx, text, maxWidth) {
   return out
 }
 
-// Draw a note / comment as a text card. Comments always render expanded (their
-// stored width/height is the expanded size) and carry a small accent dot.
+// Draw a note as a text card in its own tint (a fixed marker colour, the same
+// under any theme) with ink picked for contrast, at the note's own type size
+// and em padding — matching NoteItem (an untinted note is white paper).
 function drawTextCard(ctx, it, x, y, w, h, scale = 1, theme = 'light') {
   const pal = THEME[theme] || THEME.light
-  const isComment = it.type === 'comment'
-  // A note drawn on its own paper tint (a light sticky wash, unaffected by
-  // theme) keeps dark ink so the text stays legible; comments and untinted
-  // notes sit on the theme's card surface and take the theme ink.
-  const onPaper = !isComment && it.color
   roundRect(ctx, x, y, w, h, 6 * scale)
-  // Notes carry a paper tint (the user's chosen colour, unaffected by theme —
-  // a coloured sticky note reads the same on any page); comments stay on the
-  // theme's card surface with a coloured marker dot.
-  ctx.fillStyle = onPaper ? it.color : pal.card
+  const tint = it.color || '#ffffff'
+  ctx.fillStyle = tint
   ctx.fill()
   ctx.lineWidth = Math.max(1, 0.6 * scale)
   ctx.strokeStyle = pal.inkSoft
   ctx.stroke()
 
-  const pad = 11 * scale
-  const fontPx = (isComment ? 12 : 13) * scale
+  const fontPx = (it.fontSize || 13) * scale
+  const pad = fontPx * 0.9
   ctx.font = `${fontPx}px Inter, system-ui, sans-serif`
   ctx.textBaseline = 'top'
-  ctx.fillStyle = onPaper ? THEME.light.ink : pal.ink
-  const lines = wrapText(ctx, it.content || '', w - pad * 2 - (isComment ? 8 * scale : 0))
-  const lh = fontPx * 1.5
+  ctx.fillStyle = inkOn(tint)
+  const lines = wrapText(ctx, it.content || '', w - pad * 2)
+  const lh = fontPx * 1.6
   let ty = y + pad
   for (const ln of lines) {
     if (ty + lh > y + h - pad * 0.5) break
     ctx.fillText(ln, x + pad, ty)
     ty += lh
   }
-  if (isComment) {
-    ctx.fillStyle = it.color || '#8A8F98'
-    ctx.beginPath()
-    ctx.arc(x + w - pad, y + pad + 1 * scale, 3 * scale, 0, Math.PI * 2)
-    ctx.fill()
-  }
+}
+
+// A colour swatch: the filled circle and its hex underneath, as on the board.
+function drawSwatch(ctx, it, theme = 'light') {
+  const pal = THEME[theme] || THEME.light
+  const r = it.width / 2
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(it.x + r, it.y + r, r, 0, Math.PI * 2)
+  ctx.fillStyle = it.color || '#888888'
+  ctx.fill()
+  ctx.lineWidth = 1
+  ctx.strokeStyle = pal.inkSoft
+  ctx.stroke()
+  const fs = Math.max(9, it.width * 0.15)
+  ctx.font = `${fs}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'top'
+  ctx.fillStyle = pal.inkMute
+  ctx.fillText((it.color || '').toUpperCase(), it.x + r, it.y + it.width + it.width * 0.08)
+  ctx.restore()
 }
 
 // A label is bare text — no card — in the theme ink, matching LabelItem: its
@@ -349,7 +359,7 @@ async function drawWatermark(ctx, cw, ch, theme = 'light') {
 }
 
 // Render the board onto an offscreen canvas. Images are always drawn; with
-// includeText, notes and comments are drawn too (comments forced expanded).
+// includeText, notes, labels, swatches and clips are drawn too.
 // With watermark, the Palma logo is stamped in the bottom-left corner.
 // Returns a data URL, or null if there's nothing drawable / the canvas tainted.
 export async function renderBoard(
@@ -369,21 +379,21 @@ export async function renderBoard(
   } = {}
 ) {
   const pal = THEME[theme] || THEME.light
+  // Exports read the session slice, which only catches up with load-time
+  // migrations (comments → notes, new note tints) on the next autosave.
+  items = migrateItems(items)
+  allItems = migrateItems(allItems)
   const drawable = items
     .filter(
       (it) =>
         (it.type === 'image' && it.src && !it.missing) ||
         (includeText && it.type === 'video' && !it.missing) ||
+        (includeText && it.type === 'swatch' && it.color) ||
         (includeText &&
-          (it.type === 'note' || it.type === 'comment' || it.type === 'label') &&
+          (it.type === 'note' || it.type === 'label') &&
           String(it.content || '').trim())
     )
-    // comments (annotations) draw last so they sit on top, like on the board
-    .sort(
-      (a, b) =>
-        (a.type === 'comment' ? 1 : 0) - (b.type === 'comment' ? 1 : 0) ||
-        (a.zIndex || 0) - (b.zIndex || 0)
-    )
+    .sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0))
   if (drawable.length === 0) return null
 
   // bounding box of all drawable items, in world coords
@@ -395,7 +405,8 @@ export async function renderBoard(
     minX = Math.min(minX, it.x)
     minY = Math.min(minY, it.y)
     maxX = Math.max(maxX, it.x + it.width)
-    maxY = Math.max(maxY, it.y + it.height)
+    // A swatch's hex hangs below its circle.
+    maxY = Math.max(maxY, it.y + it.height + (it.type === 'swatch' ? it.width * 0.4 : 0))
   }
   // Frames grow the box by their padding, plus the title chip above.
   const boxes = frames ? frameBoxes(drawable, allItems) : []
@@ -485,6 +496,8 @@ export async function renderBoard(
       ctx.restore()
     } else if (it.type === 'label') {
       drawLabel(ctx, it, x, y, 1, theme)
+    } else if (it.type === 'swatch') {
+      drawSwatch(ctx, it, theme)
     } else {
       drawTextCard(ctx, it, x, y, w, h, 1, theme)
     }
@@ -511,7 +524,7 @@ export const captureBoard = (items = []) =>
   renderBoard(items, { max: MAX, mime: 'image/webp', quality: 0.76, transparent: true })
 
 // Lossless PNG for "Export board" — the board as it looks: frames, labels,
-// notes, comments, clips (poster frame) and the links between them. `scale`
+// notes, swatches, clips (poster frame) and the links between them. `scale`
 // (1 or 2) is the resolution multiplier: 2× yields a crisper, larger file; 1×
 // keeps it small. Detail is still bounded by each source image's native pixels.
 export const exportBoardImage = (items = [], edges = [], scale = 2, { theme = 'light' } = {}) =>

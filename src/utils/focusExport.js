@@ -126,7 +126,7 @@ export async function renderMemberGrid(members, queue, { scale = 2, max = 2200, 
         }
         ctx.restore()
       }
-    } else if (entry.type === 'note' || entry.type === 'comment') {
+    } else if (entry.type === 'note') {
       ctx.fillStyle = pal.inkText
       ctx.font = `${14 * s}px Inter, system-ui, sans-serif`
       ctx.textBaseline = 'top'
@@ -283,9 +283,8 @@ function makeBriefChrome({ pdf, W, H, M, dark, logo }) {
     }
     footer(`Created on: ${new Date().toLocaleDateString()}`)
   }
-  // A zone's pinned notes/comments, listed below its reference grid — each a
-  // short annotation with a small rule marking it (echoing the app's comment
-  // pin). Truncates with a "+N more" line rather than drawing off the page.
+  // A frame's notes and labels, listed below its reference grid — each a
+  // short annotation with a small rule marking it. Truncates with a "+N more" line rather than drawing off the page.
   const drawAnnotations = (items, startY, boxW, maxY) => {
     let y = startY
     pdf.setFont('helvetica', 'bold')
@@ -446,15 +445,15 @@ async function addStoryboardPages({ pdf, W, H, M, panels, aspect, pageNum, chrom
 // Palma mark adapts.
 export async function processBriefPdf({
   projectName,
-  dumpItems = [],
-  dumpEdges = [],
+  boardItems = [],
+  boardEdges = [],
   zones = [],
   placed = [],
   queue = [],
   notes = [],
   storyboard = null,
   scratchpad = '',
-  includeDump = false,
+  includeBoard = false,
   includeStoryboard = true,
   includeNotes = true,
   theme = 'light',
@@ -523,13 +522,13 @@ export async function processBriefPdf({
     }
   }
 
-  if (includeDump && dumpItems.length) {
-    const dumpImg = await renderBoard(dumpItems, { max: 2400, mime: 'image/png', maxScale: 2, includeText: true, frames: true, edges: dumpEdges, theme })
+  if (includeBoard && boardItems.length) {
+    const boardImg = await renderBoard(boardItems, { max: 2400, mime: 'image/png', maxScale: 2, includeText: true, frames: true, edges: boardEdges, theme })
     pdf.addPage()
     paper()
     pageNum++
     eyebrow('The board', pageNum)
-    await placeCentered(dumpImg)
+    await placeCentered(boardImg)
     footer('Board · appendix')
   }
 

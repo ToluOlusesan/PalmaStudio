@@ -1,17 +1,17 @@
 import { memo, useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { ImageBroken, ChatCircle, Minus, Lock, LinkSimple } from '@phosphor-icons/react'
+import { ImageBroken, Lock, LinkSimple } from '@phosphor-icons/react'
 import { useCanvasStore } from '../../store/canvasStore.js'
 import { snapToGrid, loadImageSize } from '../../utils/canvasUtils.js'
 import { isGifItem } from '../../utils/pathUtils.js'
 import { hasCrop, resolveCrop, clampCrop, scaleCrop, cropStyle } from '../../utils/cropGeometry.js'
-import { MIN_W, MIN_H, LABEL_FS, LABEL_FS_MIN, LABEL_FS_MAX, batchMinScale, scaleBatch } from '../../utils/scaleItems.js'
+import { MIN_W, MIN_H, LABEL_FS, LABEL_FS_MIN, LABEL_FS_MAX, NOTE_FS, NOTE_FS_MIN, NOTE_FS_MAX, SWATCH_MIN, batchMinScale, scaleBatch } from '../../utils/scaleItems.js'
+import { NOTE_COLORS, inkOn } from '../../utils/migrateItems.js'
 import { openExternalUrl, toAssetUrl } from '../../utils/platform.js'
 import Badge from '../../components/Badge.jsx'
 import CanvasVideo from './CanvasVideo.jsx'
 import CanvasGif from './CanvasGif.jsx'
 
 const TIDY_EASE = 'cubic-bezier(0.25, 0.46, 0.45, 0.94)'
-const PIN = 30 // collapsed-comment pin size
 
 // Handle placement. Each sits half in / half out of the card edge so it can be
 // grabbed from either side of the boundary.
@@ -26,13 +26,12 @@ const SIDES = [
   { dir: 'e', left: '100%', top: '50%' },
 ]
 
-// A single absolutely-positioned canvas item (image / video / note / comment /
-// label).
+// A single absolutely-positioned canvas item (image / video / note / label /
+// colour swatch).
 // Drag moves it (screen delta ÷ zoom); the corner and side handles resize it,
 // each pinning the side opposite itself. While the
 // canvas is in pan mode the item yields so the canvas can pan. `animating`
-// turns on the 300ms positional transition used by Tidy / Breathe. A collapsed
-// comment renders as a small pin and expands on click.
+// turns on the 300ms positional transition used by Tidy / Breathe.
 //
 // Resizing media follows Figma's split: a plain corner drag SCALES (aspect
 // locked — the picture never distorts), Ctrl/⌘-drag CROPS (the frame changes
@@ -88,24 +87,9 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
     return w > 0 && h > 0 ? { w, h } : null
   }
 
-  const isComment = item.type === 'comment'
   const isLabel = item.type === 'label'
-  const collapsed = isComment && item.collapsed
-  const boxW = collapsed ? PIN : item.width
-  const boxH = collapsed ? PIN : item.height
-
-  // Smoothly grow/shrink the box when a comment toggles between its pin and its
-  // card. Enabled only briefly around the toggle so a live resize-drag never
-  // gets the lagging transition.
-  const [sizeAnim, setSizeAnim] = useState(false)
-  const prevCollapsed = useRef(collapsed)
-  useEffect(() => {
-    if (prevCollapsed.current === collapsed) return
-    prevCollapsed.current = collapsed
-    setSizeAnim(true)
-    const t = setTimeout(() => setSizeAnim(false), 220)
-    return () => clearTimeout(t)
-  }, [collapsed])
+  const isNote = item.type === 'note'
+  const isSwatch = item.type === 'swatch'
 
   const startDrag = (e) => {
     if (panMode || e.button !== 0 || editing) return
@@ -141,16 +125,9 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
 
     const sel = useCanvasStore.getState().selectedIds
     const baseIds = sel.includes(item.id) && sel.length ? sel : [item.id]
-    // Comments pinned to a dragged image follow it (move together).
     const allItems = useCanvasStore.getState().items
-    const followers = allItems
-      .filter(
-        (it) =>
-          it.type === 'comment' && it.anchorId && baseIds.includes(it.anchorId) && !baseIds.includes(it.id)
-      )
-      .map((it) => it.id)
     // Locked members of the selection stay put even while the rest drags.
-    const ids = [...baseIds, ...followers].filter((id) => {
+    const ids = baseIds.filter((id) => {
       const it = allItems.find((i) => i.id === id)
       return it && !it.locked
     })
@@ -188,7 +165,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
       // Live drop-target highlight: the frame the grabbed item is over —
       // including its own, measured without the dragged items, so you can see
       // whether a drop keeps it in (and reorders) or takes it out.
-      if (item.type !== 'comment') {
+      {
         const st = starts.get(item.id)
         const cx = Math.round(st.x + dx) + item.width / 2
         const cy = Math.round(st.y + dy) + item.height / 2
@@ -223,23 +200,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
             return { id, x: snapToGrid(it.x), y: snapToGrid(it.y) }
           })
         )
-        // If the grabbed item is a comment, (re)anchor it to whatever image its
-        // centre now sits over — or detach it if it's over empty canvas.
-        if (isComment) {
-          const after = useCanvasStore.getState().items
-          const c = after.find((i) => i.id === item.id)
-          if (c) {
-            const cw = c.collapsed ? PIN : c.width
-            const ch = c.collapsed ? PIN : c.height
-            const cx = c.x + cw / 2
-            const cy = c.y + ch / 2
-            const over = after
-              .filter((i) => i.type === 'image' && !i.missing)
-              .sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0))
-              .find((i) => cx >= i.x && cx <= i.x + i.width && cy >= i.y && cy <= i.y + i.height)
-            updateItem(item.id, { anchorId: over ? over.id : null })
-          }
-        } else {
+        {
           // Where the grabbed item landed, judged against each frame's shape
           // before the drag (all of this rides on the drag's single undo entry):
           //  · over another frame → the dragged set joins it (one frame dropped
@@ -259,7 +220,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
             const cx = me.x + me.width / 2
             const cy = me.y + me.height / 2
             const target = store.groupAt(cx, cy, null, from)
-            const movable = ids.filter((id) => after.find((i) => i.id === id)?.type !== 'comment')
+            const movable = ids
             const gid = me.groupId
             const layout = me.groupLayout && me.groupLayout !== 'free'
             const othersStay = gid && after.some((i) => i.groupId === gid && !from[i.id])
@@ -285,9 +246,6 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
             }
           }
         }
-      } else if (isComment && item.collapsed) {
-        // A click (no drag) on a collapsed comment expands it.
-        updateItem(item.id, { collapsed: false })
       }
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
@@ -335,7 +293,8 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
   //
   // Which of the three resizes you get is decided at mousedown and held for the
   // whole drag, so the card can't change behaviour under your hand halfway:
-  //   plain  → scale, aspect locked (media) / free (notes, comments)
+  //   plain  → scale, aspect locked (media, swatches, a note's corners — its
+  //            text scales too) / free (a note's side bars)
   //   Ctrl/⌘ → crop: the frame moves, the picture doesn't
   //   Shift  → free resize, for deliberate squashing
   const startResize = (e, dir) => {
@@ -449,7 +408,15 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
     const crop = nat ? resolveCrop(item, nat.w, nat.h) : null
     // Crop needs the picture's real dimensions; without them (still decoding)
     // it degrades to a scale, which needs nothing but the frame.
-    const mode = crop && (e.ctrlKey || e.metaKey) ? 'crop' : !isMedia || e.shiftKey ? 'free' : 'scale'
+    // A note scales like a picture from a corner — its text grows with it, so
+    // a bigger note reads bigger — while a side bar (or Shift) just reflows
+    // the text into a new width. Swatches only ever scale (they're circles).
+    const corner = dir.length === 2
+    const mode = crop && (e.ctrlKey || e.metaKey)
+      ? 'crop'
+      : isSwatch || ((isMedia || (isNote && corner)) && !e.shiftKey)
+        ? 'scale'
+        : 'free'
     const N = dir.includes('n')
     const S = dir.includes('s')
     const W = dir.includes('w')
@@ -459,6 +426,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
       y: e.clientY,
       w: item.width,
       h: item.height,
+      fs: item.fontSize || NOTE_FS,
       itemX: item.x,
       itemY: item.y,
       zoom,
@@ -493,8 +461,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
         // for a corner, the single axis for a side — so the handle tracks the
         // cursor while width and height stay locked to each other.
         const k = Math.max(
-          MIN_W / start.w,
-          MIN_H / start.h,
+          ...(isSwatch ? [SWATCH_MIN / start.w] : [MIN_W / start.w, MIN_H / start.h]),
           E || W
             ? N || S
               ? 1 + (dx * start.w + dy * start.h) / (start.w * start.w + start.h * start.h)
@@ -508,6 +475,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
           height,
           ...anchored(width, height),
           ...(hasCrop(item) ? { crop: scaleCrop(start.crop, k) } : {}),
+          ...(isNote ? { fontSize: Math.round(Math.max(NOTE_FS_MIN, Math.min(NOTE_FS_MAX, start.fs * k))) } : {}),
         })
         return
       }
@@ -586,7 +554,6 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
         .items.filter(
           (it) =>
             it.id !== fromId &&
-            it.type !== 'comment' &&
             p.x >= it.x &&
             p.x <= it.x + it.width &&
             p.y >= it.y &&
@@ -619,6 +586,10 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
     ? 'Drag to scale selected items together'
     : isLabel
     ? 'Drag to resize the text'
+    : isNote
+    ? 'Corner: scale note and text · side or Shift: reflow'
+    : isSwatch
+    ? 'Drag to resize'
     : isMedia
     ? 'Drag to scale · Ctrl-drag to crop · Shift-drag to stretch'
     : 'Drag to resize'
@@ -643,20 +614,16 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
       style={{
         left: item.x,
         top: item.y,
-        width: boxW,
-        height: boxH,
-        // Comments (annotations) always sit above content — otherwise bringing an
-        // image to front when you click/drag it would hide a pinned comment.
-        zIndex: isComment ? 100000 + (item.zIndex || 0) : item.zIndex,
+        width: item.width,
+        height: item.height,
+        zIndex: item.zIndex,
         cursor: panMode ? 'inherit' : dragging ? 'grabbing' : 'grab',
         transform: dragging ? 'scale(1.02)' : 'none',
         transition: dragging
           ? 'none'
           : animating
             ? `left 300ms ${TIDY_EASE}, top 300ms ${TIDY_EASE}, width 300ms ${TIDY_EASE}, height 300ms ${TIDY_EASE}`
-            : sizeAnim
-              ? `width 200ms ${TIDY_EASE}, height 200ms ${TIDY_EASE}, transform 80ms ease`
-              : 'transform 80ms ease',
+            : 'transform 80ms ease',
       }}
     >
       <div
@@ -666,18 +633,18 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
           e.stopPropagation()
           onOpenMedia?.(item)
         }}
-        className={`card-in w-full h-full relative ${isLabel ? 'overflow-visible' : 'overflow-hidden'} ${item.placeholder || isLabel ? '' : 'bg-surface-2'} ${
-          selected || dragging || item.placeholder ? '' : isLabel ? 'label-rest' : 'card-rest'
-        } ${collapsed ? 'rounded-full' : 'rounded-[6px]'}`}
+        className={`card-in w-full h-full relative ${isLabel || isSwatch ? 'overflow-visible' : 'overflow-hidden'} ${item.placeholder || isLabel || isSwatch ? '' : 'bg-surface-2'} ${
+          selected || dragging || item.placeholder ? '' : isLabel || isSwatch ? 'label-rest' : 'card-rest'
+        } ${isSwatch ? 'rounded-full' : 'rounded-[6px]'}`}
         style={{
-          border: item.placeholder || isLabel ? 'none' : '0.5px solid var(--border-2)',
+          border: item.placeholder || isLabel || isSwatch ? 'none' : '0.5px solid var(--border-2)',
           // Selected/dragging take an explicit shadow (ring + lift). At rest the
           // `card-rest` class owns the shadow so it can lift smoothly on hover.
           ...(selected || dragging
             ? {
                 boxShadow:
                   (selected ? '0 0 0 1.5px var(--accent), ' : '') +
-                  (isLabel ? '0 0 0 0 transparent' : dragging ? 'var(--shadow-lifted)' : 'var(--shadow-soft)'),
+                  (isLabel || isSwatch ? '0 0 0 0 transparent' : dragging ? 'var(--shadow-lifted)' : 'var(--shadow-soft)'),
               }
             : {}),
         }}
@@ -699,14 +666,8 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
           <CanvasVideo item={item} mediaClassName={mediaClassName} mediaStyle={mediaStyle} />
         ) : isLabel ? (
           <LabelItem item={item} editing={editing} setEditing={setEditing} updateItem={updateItem} />
-        ) : item.type === 'comment' ? (
-          <CommentItem
-            item={item}
-            collapsed={collapsed}
-            editing={editing}
-            setEditing={setEditing}
-            updateItem={updateItem}
-          />
+        ) : isSwatch ? (
+          <SwatchItem item={item} />
         ) : (
           <NoteItem
             item={item}
@@ -733,7 +694,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
 
       {/* Link previews retain a quiet way back to the original post without
           turning the board into a feed. It is visible on hover/selection only. */}
-      {item.sourceUrl && !item.missing && !collapsed && (
+      {item.sourceUrl && !item.missing && (
         <button
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
@@ -750,13 +711,12 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
       )}
 
       {/* Resize handles — only on a selected item (showing them on hover put
-          chrome on every card you passed), never on a collapsed comment pin, a
-          locked item, or a card inside a multi-selection (the selection box
+          chrome on every card you passed), never on a locked item, or a card inside a multi-selection (the selection box
           has its own). On a label they scale the type. Four corners plus a bar
           on each side: each pins the side opposite it. The visible mark is
           small and sits just outside the card edge; the hit area around it is
           larger than it looks. */}
-      {!panMode && selected && !inMulti && !collapsed && !item.locked && !(isLabel && editing) && (
+      {!panMode && selected && !inMulti && !item.locked && !(isLabel && editing) && (
         <>
           {CORNERS.map(({ dir, left, top, cursor }) => (
             <div
@@ -769,7 +729,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
               <span className="w-2 h-2 rounded-[2px]" style={{ background: 'var(--bg)', border: '1.5px solid var(--accent)', boxShadow: '0 1px 2px rgba(0,0,0,0.18)' }} />
             </div>
           ))}
-          {SIDES.map(({ dir, left, top }) => (
+          {(isSwatch ? [] : SIDES).map(({ dir, left, top }) => (
             <div
               key={dir}
               onMouseDown={(e) => startResize(e, dir)}
@@ -808,9 +768,8 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
 
       {/* Link handle — drag to connect to another item. A ringed dot lifted
           clear of the top edge so it doesn't crowd the corner handles or the
-          selection ring; counter-scaled like the rest of the card chrome. Not
-          on comments. */}
-      {!panMode && !collapsed && !item.locked && !isComment && (
+          selection ring; counter-scaled like the rest of the card chrome. */}
+      {!panMode && !item.locked && (
         <div
           onMouseDown={startLink}
           title="Drag to connect"
@@ -851,133 +810,7 @@ function MissingItem({ item }) {
   )
 }
 
-
-// Comment colours — the one place colour is allowed, for annotation clarity.
-// First swatch is a neutral slate (the old warm cream washed out on a white
-// card); the rest stay saturated so pinned annotations pop on the light board.
-const COMMENT_COLORS = ['#8A8F98', '#D85C53', '#D89A4E', '#5FA968', '#5B8BC4', '#9B7BC4']
-
-// Note tints — soft, paper-like sticky colours. First is plain paper (white);
-// the rest are pale washes that keep ink fully legible on top.
-const NOTE_COLORS = ['#ffffff', '#FEF3C7', '#FDE2E4', '#DCF3E4', '#DBEAFE', '#EDE4FB']
-
-// Annotation comment. Collapsed → a small coloured pin (click expands it,
-// handled in startDrag). Expanded → a card showing the text + a colour row;
-// double-click to edit, the corner button minimises it. Typing then clicking
-// away auto-minimises it; clicking anywhere outside an expanded comment also
-// closes it back to a pin (and drops it if it was left empty).
-function CommentItem({ item, collapsed, editing, setEditing, updateItem }) {
-  const deleteItem = useCanvasStore((s) => s.deleteItem)
-  const rootRef = useRef(null)
-  const color = item.color || COMMENT_COLORS[0]
-
-  // Close on outside click. Runs only while expanded. Capture phase so it
-  // settles the comment before the click reaches the canvas/another item.
-  useEffect(() => {
-    if (collapsed) return
-    const onDown = (e) => {
-      // Ignore clicks anywhere on this item's wrapper — including the resize
-      // handle, which sits just outside the comment's own box.
-      const wrapper = rootRef.current?.closest('[role="group"]')
-      if (wrapper?.contains(e.target)) return
-      const ta = rootRef.current?.querySelector('textarea')
-      const v = (ta ? ta.value : item.content || '').trim()
-      if (v) updateItem(item.id, { content: v, collapsed: true })
-      else deleteItem(item.id) // an empty annotation is just clutter — drop it
-      setEditing(false)
-    }
-    document.addEventListener('pointerdown', onDown, true)
-    return () => document.removeEventListener('pointerdown', onDown, true)
-  }, [collapsed, item.id, item.content, updateItem, deleteItem, setEditing])
-
-  if (collapsed) {
-    return (
-      <div
-        className="w-full h-full grid place-items-center"
-        style={{ background: color, color: '#0a0a0a' }}
-        title={item.content || 'Comment'}
-      >
-        <ChatCircle size={16} weight="fill" />
-      </div>
-    )
-  }
-  const isEditing = editing || !item.content
-  return (
-    <div
-      ref={rootRef}
-      className="w-full h-full bg-surface-2 relative flex flex-col"
-      style={{ borderLeft: `3px solid ${color}` }}
-      onDoubleClick={(e) => {
-        e.stopPropagation()
-        setEditing(true)
-      }}
-    >
-      <button
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation()
-          setEditing(false)
-          updateItem(item.id, { collapsed: true })
-        }}
-        title="Minimise"
-        aria-label="Minimise comment"
-        className="absolute top-1 right-1 z-10 grid place-items-center w-5 h-5 rounded text-ink-3 hover:text-ink hover:bg-[var(--sand-hover)] transition-colors"
-      >
-        <Minus size={12} />
-      </button>
-
-      <div className="flex-1 min-h-0 p-2.5 pl-3">
-        {isEditing ? (
-          <textarea
-            autoFocus
-            defaultValue={item.content}
-            placeholder="Comment…"
-            // Only swallow the drag once the user is explicitly editing (after a
-            // double-click). On a freshly-added comment the textarea is shown but
-            // not "editing", so the body stays draggable — a click still focuses
-            // it to type, a drag moves the comment.
-            onMouseDown={(e) => editing && e.stopPropagation()}
-            onBlur={(e) => {
-              const v = e.target.value.trim()
-              // Minimise to a pin once there's a comment (the annotation flow).
-              updateItem(item.id, { content: v, collapsed: v ? true : item.collapsed })
-              setEditing(false)
-            }}
-            className="w-full h-full resize-none bg-transparent text-[12px] leading-[1.55] text-ink pr-4 placeholder:text-ink-3"
-          />
-        ) : (
-          <div className="w-full h-full overflow-hidden text-[12px] leading-[1.55] text-ink whitespace-pre-wrap pr-4">
-            {item.content}
-          </div>
-        )}
-      </div>
-
-      {/* colour row */}
-      <div
-        className="shrink-0 flex items-center gap-1.5 px-3 pb-1.5"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        {COMMENT_COLORS.map((c) => (
-          <button
-            key={c}
-            onClick={(e) => {
-              e.stopPropagation()
-              updateItem(item.id, { color: c })
-            }}
-            title="Comment colour"
-            aria-label="Set comment colour"
-            className="w-3 h-3 rounded-full transition-transform hover:scale-110"
-            style={{
-              background: c,
-              boxShadow: c === color ? '0 0 0 1.5px var(--ink), 0 0 0 3px var(--surface-2)' : 'none',
-            }}
-          />
-        ))}
-      </div>
-    </div>
-  )
-}
-
+// A sticky note in a saturated marker tint (NOTE_COLORS in utils/migrateItems).
 function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
   // Template slot: a dashed hint that real references replace on drop. Typing
   // into it (double-click) promotes it to an ordinary note.
@@ -997,9 +830,10 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
     )
   }
   const tint = item.color || NOTE_COLORS[0]
-  // Keep note text at a modest readable size on screen when the board is zoomed
-  // out. The card itself stays at its intended canvas size and position.
-  const noteFontSize = Math.max(13, 8 / Math.max(0.1, zoom))
+  const ink = inkOn(tint)
+  // The note's own type size (grows when the note is scaled from a corner),
+  // floored so text stays readable on screen when the board is zoomed out.
+  const noteFontSize = Math.max(item.fontSize || NOTE_FS, 8 / Math.max(0.1, zoom))
   return (
     <div
       className="w-full h-full relative"
@@ -1009,12 +843,12 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
         setEditing(true)
       }}
     >
-      {/* Note colours are a fixed paper palette, deliberately independent of the
-          app theme (a sticky note stays the same colour under any light) — so
-          its text must stay fixed dark ink too, never the theme's `--ink`
-          token, which goes near-white in dark mode and would wash out to
-          nothing against these light pastels. */}
-      <div className="w-full h-full p-3">
+      {/* Note colours are a fixed marker palette, deliberately independent of
+          the app theme (a sticky note stays the same colour under any light) —
+          so its ink is picked from the tint (dark on bright, light on the ink
+          note), never the theme's `--ink` token. Padding is in em so it scales
+          with the text. */}
+      <div className="w-full h-full" style={{ padding: '0.9em', fontSize: noteFontSize, color: ink }}>
         {/* data-wheel-scroll lets the canvas wheel handler yield to this element
             so a long note scrolls on wheel instead of panning/zooming the board. */}
         {editing ? (
@@ -1027,17 +861,16 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
               setEditing(false)
             }}
             onMouseDown={(e) => e.stopPropagation()}
-            style={{ fontSize: noteFontSize }}
-            className="w-full h-full resize-none overflow-y-auto bg-transparent text-[13px] leading-[1.6] text-[#0a0a0a]"
+            className="w-full h-full resize-none overflow-y-auto bg-transparent leading-[1.6]"
+            style={{ color: ink, fontSize: 'inherit' }}
           />
         ) : (
           <div
             data-wheel-scroll
-            style={{ fontSize: noteFontSize }}
-            className="w-full h-full overflow-y-auto text-[13px] leading-[1.6] text-[#0a0a0a] whitespace-pre-wrap"
+            className="w-full h-full overflow-y-auto leading-[1.6] whitespace-pre-wrap"
           >
             {item.content || (
-              <span className="font-light text-[rgba(10,10,10,0.4)]">Double-click to write…</span>
+              <span className="font-light opacity-45">Double-click to write…</span>
             )}
           </div>
         )}
@@ -1050,7 +883,7 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
           and constant-size at any board zoom. */}
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="absolute bottom-2 left-1/2 flex items-center gap-2 px-2.5 py-1.5 rounded-full opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-150"
+        className="absolute bottom-2 left-1/2 flex items-center gap-1 px-1.5 py-1 rounded-full opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-150"
         style={{
           background: 'rgba(24,24,27,0.82)',
           backdropFilter: 'blur(6px)',
@@ -1070,14 +903,45 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
             }}
             title="Note colour"
             aria-label="Set note colour"
-            className="w-4 h-4 rounded-full transition-transform hover:scale-110"
+            className="w-3 h-3 rounded-full transition-transform hover:scale-125"
             style={{
               background: c,
-              border: '0.5px solid rgba(0,0,0,0.15)',
+              border: '0.5px solid rgba(255,255,255,0.28)',
               boxShadow: c === tint ? '0 0 0 1.5px #ffffff, 0 0 0 3px rgba(24,24,27,0.9)' : 'none',
             }}
           />
         ))}
+      </div>
+    </div>
+  )
+}
+
+// A saved colour: a circle in the colour with its hex beneath. Double-click
+// copies the hex. The hex is in canvas px so it scales with the swatch.
+function SwatchItem({ item }) {
+  const [copied, setCopied] = useState(false)
+  const hex = (item.color || '#888888').toUpperCase()
+  return (
+    <div
+      className="w-full h-full relative"
+      title={`${hex} · double-click to copy`}
+      onDoubleClick={(e) => {
+        e.stopPropagation()
+        navigator.clipboard?.writeText(hex).then(() => {
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1200)
+        }).catch(() => {})
+      }}
+    >
+      <div
+        className="w-full h-full rounded-full"
+        style={{ background: item.color, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12), var(--shadow-soft)' }}
+      />
+      <div
+        className="absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap font-mono tabular-nums text-ink-2 select-none"
+        style={{ fontSize: Math.max(9, item.width * 0.15), marginTop: item.width * 0.08 }}
+      >
+        {copied ? 'Copied' : hex}
       </div>
     </div>
   )

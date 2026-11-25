@@ -28,8 +28,8 @@ const initial = {
 const HISTORY_CAP = 60
 const snap = (s) => ({ items: s.items, maxZ: s.maxZ, edges: s.edges })
 
-// Frame colours for groups — the second sanctioned place colour appears (after
-// comments). Cream is intentionally omitted (too close to the accent).
+// Frame colours for groups — one of the few sanctioned places colour appears
+// (with notes and swatches). Cream is intentionally omitted (too close to the accent).
 export const GROUP_COLORS = ['#D85C53', '#D89A4E', '#5FA968', '#5B8BC4', '#9B7BC4', '#C45B8B']
 // Picker swatches: the auto-assigned set plus a few extras that are only ever
 // chosen by hand (auto-assignment stays on GROUP_COLORS).
@@ -260,6 +260,24 @@ export const useCanvasStore = create((set, get) => ({
 
   // Remove several items at once (multi-select delete) — one undo entry. Also
   // prunes any connectors that touched a removed item.
+  // Remove some items and add others as ONE undo step (re-sampling a frame's
+  // palette swaps its old swatch row for a new one). Selects the new items.
+  replaceItems: (removeIds = [], partials = []) => {
+    if (!removeIds.length && !partials.length) return []
+    get().pushHistory()
+    const kill = new Set(removeIds)
+    let maxZ = get().maxZ
+    const added = partials.map((p) => ({ id: uid('item'), label: '', ...p, zIndex: ++maxZ }))
+    set((s) => ({
+      items: [...s.items.filter((it) => !kill.has(it.id)), ...added],
+      edges: s.edges.filter((e) => !kill.has(e.from) && !kill.has(e.to)),
+      maxZ,
+      selectedIds: added.map((it) => it.id),
+      selectedEdgeId: null,
+    }))
+    return added.map((it) => it.id)
+  },
+
   deleteItems: (ids) => {
     if (!ids || !ids.length) return
     get().pushHistory()
@@ -495,7 +513,6 @@ export const useCanvasStore = create((set, get) => ({
       const items = get().items
       const units = new Map()
       for (const it of items) {
-        if (it.type === 'comment' && it.anchorId) continue
         const k = it.groupId || it.id
         if (!units.has(k)) units.set(k, [])
         units.get(k).push(it)
@@ -511,7 +528,6 @@ export const useCanvasStore = create((set, get) => ({
         const dx = right ? src.x1 + GAP - b.x0 : 0
         const dy = right ? 0 : src.y1 + GAP - b.y0
         const ids = new Set(arr.map((m) => m.id))
-        for (const c of items) if (c.type === 'comment' && ids.has(c.anchorId)) ids.add(c.id)
         get().moveBy([...ids], dx, dy)
         moved.add(k)
         queue.push(k)

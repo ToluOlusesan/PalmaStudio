@@ -45,7 +45,7 @@ CHANGELOG.md entry, then **build the installer without being asked**.
   old names: `dumpboard`, `storyboard`, `scratchpad`. Focus is gone (merged
   into Board frames in 1.4). Don't call anything "Focus" or "Dump Board".
 - `src/modules/` — one folder per view: `dashboard`, `dumpboard` (the Board:
-  infinite canvas with frames, labels, notes, comments, connectors),
+  infinite canvas with frames, labels, notes, colour swatches, connectors),
   `storyboard`, `scratchpad` (Notes), `library`, `trash`, `bench`
   (creation-bench tools). `motionref` is unrouted.
 - `src/store/` — flat Zustand stores: `projectStore` (project index),
@@ -60,6 +60,9 @@ CHANGELOG.md entry, then **build the installer without being asked**.
 - Exports (`utils/captureBoard.js`) draw the board as it looks — frames,
   labels (own `fontSize`), connectors via `connectorPath.js`. Video remux uses
   the bundled `ffmpeg-static` dependency (asar-unpacked).
+- Comments were removed in 1.5 (notes do the job). `utils/migrateItems.js`
+  turns old comments into notes and old pastel note tints into the saturated
+  set on load and before export; keep it idempotent.
 
 ## Persistence (critical invariants)
 

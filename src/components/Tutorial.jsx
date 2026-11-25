@@ -37,6 +37,7 @@ const TIPS = [
       'Select references and press Ctrl G to frame them; click the frame\'s colour dot to recolour it.',
       'Drag a frame\'s members to rearrange them, or out of the frame to free them. Hit Tidy to clean up.',
       'Drag the dot above any item to connect it; drop on empty board for a linked label.',
+      "Palette (I): pick any colour on screen, or sample each frame's colours into swatches.",
     ],
     selector: '[data-tut="dump-toolbar"]',
     test: (p) => !!matchPath('/project/:id/dumpboard', p),

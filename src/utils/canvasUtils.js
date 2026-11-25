@@ -121,11 +121,10 @@ export function tidyLayout(items, containerWidth, zoom = 1) {
 // treated as one rigid block: the block keeps its internal arrangement and only
 // the block as a whole is packed into a row. This is what stops linked diagrams
 // and groups from being torn apart (or left stranded while loose items repack),
-// which is the "strange" behaviour plain row-packing produced. Comments are not
-// tiled here (the board layer rides pinned ones along with their anchor).
-// Returns [{id,x,y}] for every non-comment item.
+// which is the "strange" behaviour plain row-packing produced.
+// Returns [{id,x,y}] for every item.
 export function tidyClusters(items, edges = [], containerWidth, zoom = 1) {
-  const tileable = items.filter((it) => it.type !== 'comment')
+  const tileable = items
   if (tileable.length === 0) return []
 
   // Union-find over tileable items: union group-mates and connector endpoints.

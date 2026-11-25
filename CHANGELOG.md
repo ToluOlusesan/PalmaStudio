@@ -5,6 +5,35 @@ All notable changes to Palma are recorded here. Versions follow
 installer — electron-updater downloads only the changed blocks against the
 previously installed version (via the `.blockmap` published with each build).
 
+## [1.5.0] — 2026-11-25 · beta
+
+### Added
+- **Palette.** A new dock button (where Comment was) with two ways to put
+  colour on the board as swatches, which are circles with their hex underneath:
+  - **Pick a colour** (or press **I**): an eyedropper that samples any pixel on
+    screen, inside Palma or not. Picks line up in a row as you go.
+  - **Sample frame colours**: pulls the dominant colours from each frame's
+    pictures (the selected frames, or every frame) into a row of swatches under
+    it. Sampling again replaces that frame's row. With no frames, it samples the
+    selected pictures. Undo takes it back in one step.
+  - Double-click a swatch to copy its hex. Swatches scale, link and export like
+    any other item.
+- **Note text scales with the note.** Drag a note's corner and the text grows
+  or shrinks with it. The side handles (or Shift) still just reflow the text.
+
+### Changed
+- **Saturated notes.** The pastel tints are replaced by paper, ink (black) and
+  six marker colours: yellow, orange, pink, green, blue and violet. Text turns
+  light on dark tints. Existing pastel notes move to the matching new colour.
+- **Export names.** The Process Brief options now read Storyboard, Notes and
+  "The whole board, at the end". The leftover "dump" and "zone" wording behind
+  the dialog is gone too.
+
+### Removed
+- **Comments.** Notes do the same job. Every existing comment turns into a note
+  with its text and a matching colour, so nothing is lost. Right-click → Add
+  comment is now Pick a colour / Sample frame colours.
+
 ## [1.4.4] — 2026-11-24 · beta
 
 ### Added

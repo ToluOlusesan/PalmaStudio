@@ -1,6 +1,6 @@
 import { useEffect, useCallback, useRef, useState, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Minus, Plus, ArrowsIn, Crop, Play, Pause, FilmSlate, ArrowLineUp, ArrowLineDown, Copy, Clipboard, ArrowCounterClockwise, Trash, FolderOpen, LinkSimple, Export, ArrowRight, ArrowsLeftRight, SelectionPlus, SelectionSlash, AlignLeft, AlignRight, AlignTop, AlignBottom, AlignCenterHorizontal, AlignCenterVertical, Rows, Columns, Lock, LockOpen, TextT, Hand, GridFour, Kanban, ArrowsHorizontal, CopySimple, Palette, Check, LinkBreak } from '@phosphor-icons/react'
+import { Minus, Plus, ArrowsIn, Crop, Play, Pause, FilmSlate, ArrowLineUp, ArrowLineDown, Copy, Clipboard, ArrowCounterClockwise, Trash, FolderOpen, LinkSimple, Export, ArrowRight, ArrowsLeftRight, SelectionPlus, SelectionSlash, AlignLeft, AlignRight, AlignTop, AlignBottom, AlignCenterHorizontal, AlignCenterVertical, Rows, Columns, Lock, LockOpen, TextT, Hand, GridFour, Kanban, ArrowsHorizontal, CopySimple, Palette, Check, LinkBreak, Eyedropper } from '@phosphor-icons/react'
 import { useCanvasStore, GROUP_COLORS, FRAME_SWATCHES, groupBoxes as frameBounds } from '../../store/canvasStore.js'
 import { useStoryboardStore } from '../../store/storyboardStore.js'
 import { useProjectStore } from '../../store/projectStore.js'
@@ -17,6 +17,7 @@ import { setItemClipboard, getItemClipboard, getItemClipboardSignature } from '.
 import { copyItemsToClipboard } from '../../utils/systemClipboard.js'
 import { appendBoardItem, landBoardItem } from '../../utils/boardOps.js'
 import { uid } from '../../utils/id.js'
+import { extractVibePalette } from '../../utils/colourExtract.js'
 import CanvasItem from './CanvasItem.jsx'
 import { batchMinScale, scaleBatch } from '../../utils/scaleItems.js'
 import Connectors from './Connectors.jsx'
@@ -206,9 +207,7 @@ export default function DumpBoard({
     if (e.button !== 0) return
     e.stopPropagation()
     const st = useCanvasStore.getState()
-    const own = st.items.filter((it) => it.groupId === groupId && !it.locked).map((it) => it.id)
-    // Comments pinned to members ride along, as they do on an item drag.
-    const ids = [...own, ...st.items.filter((it) => it.type === 'comment' && it.anchorId && own.includes(it.anchorId) && !own.includes(it.id)).map((it) => it.id)]
+    const ids = st.items.filter((it) => it.groupId === groupId && !it.locked).map((it) => it.id)
     st.setSelection(st.items.filter((it) => it.groupId === groupId).map((it) => it.id))
     let lastX = e.clientX
     let lastY = e.clientY
@@ -316,11 +315,7 @@ export default function DumpBoard({
     const used = new Set(st.items.map((it) => it.groupColor))
     const color = GROUP_COLORS.find((c) => !used.has(c)) || GROUP_COLORS[(GROUP_COLORS.indexOf(members[0].groupColor) + 1) % GROUP_COLORS.length]
     const dx = maxX - minX + 96
-    const newIds = st.addItems(members.map(({ id, zIndex, ...rest }) => ({ ...rest, x: rest.x + dx, groupId: gid, groupName: `${base} ${letter}`, groupColor: color }))) // eslint-disable-line no-unused-vars
-    // Re-point copied comments at the copied images (or let them float).
-    const map = new Map(members.map((m, i) => [m.id, newIds[i]]))
-    const fix = members.map((m, i) => (m.anchorId ? { id: newIds[i], anchorId: map.get(m.anchorId) || null } : null)).filter(Boolean)
-    if (fix.length) useCanvasStore.getState().updateItems(fix)
+    st.addItems(members.map(({ id, zIndex, ...rest }) => ({ ...rest, x: rest.x + dx, groupId: gid, groupName: `${base} ${letter}`, groupColor: color }))) // eslint-disable-line no-unused-vars
     glide(() => useCanvasStore.getState().clearFrameOverlap(gid))
   }, [glide])
 
@@ -330,23 +325,95 @@ export default function DumpBoard({
   const [colorPop, setColorPop] = useState(null)
   const toggleColorPop = (id, at) => setColorPop((cur) => (cur?.id === id && cur.at === at ? null : { id, at }))
 
-  // Annotation comment — starts expanded + empty (so you can type at once), then
-  // minimises to a pin once you've written it.
-  const addComment = useCallback(
-    (at) => {
-      const p = at || centreOfViewport()
-      addItem({
-        type: 'comment',
-        content: '',
-        collapsed: false,
-        x: snapToGrid(p.x - 60),
-        y: snapToGrid(p.y - 30),
-        width: 200,
-        height: 96,
+  // ---- Palette ------------------------------------------------------------
+  // Colours live on the board as swatches: circles with their hex. Two ways in:
+  // the eyedropper (any pixel on screen, in or out of Palma) and a frame's
+  // colours (its references' dominant colours, sampled and laid out in a row
+  // under the frame).
+  const SWATCH = 56
+  const SWATCH_GAP = 14
+  const lastPick = useRef(null) // where the previous eyedropper swatch landed
+
+  const pickColour = useCallback(async () => {
+    if (typeof window.EyeDropper !== 'function') {
+      flashToast('The eyedropper isn\'t available here')
+      return
+    }
+    let hex
+    try {
+      hex = (await new window.EyeDropper().open())?.sRGBHex
+    } catch {
+      return // Esc / cancelled
+    }
+    if (!hex) return
+    // Picks run left to right in a row while you keep sampling; a fresh row
+    // starts at the viewport centre when the last swatch has gone.
+    const st = useCanvasStore.getState()
+    const prev = lastPick.current && st.items.find((it) => it.id === lastPick.current)
+    const c = centreOfViewport()
+    const x = prev ? prev.x + prev.width + SWATCH_GAP : Math.round(c.x - SWATCH / 2)
+    const y = prev ? prev.y : Math.round(c.y - SWATCH / 2)
+    const [id] = st.addItems([{ type: 'swatch', color: hex.toLowerCase(), x, y, width: SWATCH, height: SWATCH }])
+    lastPick.current = id
+  }, [centreOfViewport, flashToast])
+
+  // Sample each frame's colours (the selected frames, else every frame) into a
+  // row of swatches under it. Re-running replaces that frame's previous row.
+  // With no frames, the selected pictures are sampled instead. One undo step.
+  const extractPalettes = useCallback(async () => {
+    const st = useCanvasStore.getState()
+    const sel = new Set(st.selectedIds)
+    const isPic = (it) => (it.type === 'image' && it.src && !it.missing) || (it.type === 'video' && it.poster)
+    const frames = new Map()
+    for (const it of st.items) if (it.groupId) frames.set(it.groupId, [...(frames.get(it.groupId) || []), it])
+    const picked = [...frames.keys()].filter((g) => frames.get(g).some((it) => sel.has(it.id)))
+    let sets = (picked.length ? picked : [...frames.keys()]).map((g) => ({ key: g, members: frames.get(g), pad: FRAME_PAD }))
+    if (!sets.length) {
+      const pics = st.items.filter((it) => sel.has(it.id) && isPic(it))
+      if (pics.length) sets = [{ key: null, members: pics, pad: 0 }]
+    }
+    sets = sets.filter((x) => x.members.some(isPic))
+    if (!sets.length) {
+      flashToast('Frame some references (or select pictures) to sample their colours')
+      return
+    }
+    const load = (src) =>
+      new Promise((res) => {
+        const img = new Image()
+        img.crossOrigin = 'anonymous'
+        img.onload = () => res(img)
+        img.onerror = () => res(null)
+        img.src = src
       })
-    },
-    [addItem, centreOfViewport]
-  )
+    const rows = []
+    for (const set of sets) {
+      const imgs = (await Promise.all(set.members.filter(isPic).map((it) => load(it.type === 'video' ? it.poster : it.src)))).filter(Boolean)
+      const colours = extractVibePalette(imgs, 6)
+      if (!colours.length) continue
+      const minX = Math.min(...set.members.map((m) => m.x))
+      const maxY = Math.max(...set.members.map((m) => m.y + m.height))
+      rows.push({ key: set.key, colours, x: minX - set.pad, y: maxY + set.pad + 28 })
+    }
+    if (!rows.length) {
+      flashToast('Couldn\'t read colours from those pictures')
+      return
+    }
+    const replace = new Set(rows.map((r) => r.key).filter(Boolean))
+    const stale = useCanvasStore.getState().items.filter((it) => it.type === 'swatch' && replace.has(it.paletteOf)).map((it) => it.id)
+    const parts = rows.flatMap((r) =>
+      r.colours.map((hex, i) => ({
+        type: 'swatch',
+        color: hex,
+        paletteOf: r.key || undefined,
+        x: Math.round(r.x + i * (SWATCH + SWATCH_GAP)),
+        y: Math.round(r.y),
+        width: SWATCH,
+        height: SWATCH,
+      }))
+    )
+    useCanvasStore.getState().replaceItems(stale, parts)
+    flashToast(rows.length === 1 ? `Sampled ${rows[0].colours.length} colours` : `Sampled colours for ${rows.length} frames`)
+  }, [flashToast])
 
   // Photo / Video toolbar buttons → add media at the viewport centre (snapped).
   // Persist the file so it survives a reload — the same path the drag-drop intake
@@ -412,8 +479,7 @@ export default function DumpBoard({
   // Tidy: pack content into rows that fit the visible width. Snapshot for undo
   // first. Relationships are preserved — items joined by a connector, or sharing
   // a group, move together as one rigid block (keeping their internal layout and
-  // arrows intact), comments aren't treated as tiles, and a comment pinned to an
-  // image rides along with that image's new spot.
+  // arrows intact).
   const handleTidy = useCallback(() => {
     const state = useCanvasStore.getState()
     const cur = state.items
@@ -423,18 +489,7 @@ export default function DumpBoard({
 
     const positions = tidyClusters(cur, state.edges, width, state.zoom)
 
-    // Pinned comments follow their anchor by the same delta it moved.
-    const posById = new Map(positions.map((p) => [p.id, p]))
-    const byId = new Map(cur.map((it) => [it.id, it]))
-    const followers = []
-    for (const it of cur) {
-      if (it.type !== 'comment' || !it.anchorId) continue
-      const np = posById.get(it.anchorId)
-      const anchor = byId.get(it.anchorId)
-      if (!np || !anchor) continue
-      followers.push({ id: it.id, x: it.x + (np.x - anchor.x), y: it.y + (np.y - anchor.y) })
-    }
-    animateTo([...positions, ...followers])
+    animateTo(positions)
   }, [animateTo, pushHistory, canvasRef])
 
   // Paste selected items (from Palma's own clipboard) offset off the originals.
@@ -587,6 +642,13 @@ export default function DumpBoard({
         }
         return
       }
+      // I: eyedropper — sample any pixel on screen into a swatch.
+      if (!mod && !e.shiftKey && !e.altKey && key === 'i') {
+        if (menu || viewer || picker || document.querySelector('[role="dialog"], [aria-modal="true"]')) return
+        e.preventDefault()
+        pickColour()
+        return
+      }
       // Pointer modes: V select, H pan. Not while a modal / menu / viewer is up.
       if (!mod && !e.shiftKey && !e.altKey && (key === 'v' || key === 'h')) {
         if (menu || viewer || picker || document.querySelector('[role="dialog"], [aria-modal="true"]')) return
@@ -612,7 +674,7 @@ export default function DumpBoard({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, setSelection, deleteItems, clearSelection, moveBy, pushHistory, addItems, group, ungroup, toggleLock, removeEdge, selectEdge, showHelp, sendToStoryboard])
+  }, [undo, redo, setSelection, deleteItems, clearSelection, moveBy, pushHistory, addItems, group, ungroup, toggleLock, removeEdge, selectEdge, showHelp, sendToStoryboard, pickColour])
 
   // Empty-canvas hit test. The inner transformed layer (canvasBg) shifts when
   // panned, exposing the outer canvasRoot — both count as "empty canvas".
@@ -622,7 +684,7 @@ export default function DumpBoard({
     handleMouseDown(e) // pans when space held / Pan tool / middle mouse
     if (panMode || e.button !== 0 || !isCanvasBg(e)) return
 
-    // Finish any in-progress note/comment edit, then suppress the browser's
+    // Finish any in-progress note/label edit, then suppress the browser's
     // native text selection so dragging doesn't highlight the whole board.
     const active = document.activeElement
     if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) active.blur()
@@ -669,7 +731,7 @@ export default function DumpBoard({
     image: { width: 180, height: 226 },
     video: { width: 220, height: 140 },
     note: { width: 150, height: 118 },
-    comment: { width: 200, height: 96 },
+    swatch: { width: 56, height: 56 },
   }
   // Reset size: put a picture back at its natural proportions (and drop any
   // crop), rather than the fixed rectangle the old menu entry forced — which on
@@ -777,7 +839,7 @@ export default function DumpBoard({
     if (!src) return
     updateItem(item.id, { src, path: p, label: basename(p), missing: false })
   }
-  // Export the board (images + notes + expanded comments) as a high-res PNG or
+  // Export the board (images, notes, labels, swatches) as a high-res PNG or
   // PDF via a native Save dialog.
   const exportBoard = async (format = 'png', scale = 2) => {
     const its = useCanvasStore.getState().items
@@ -984,9 +1046,6 @@ export default function DumpBoard({
           ...(edges.some((e) => e.from === menu.item.id || e.to === menu.item.id)
             ? [{ label: 'Break links', icon: LinkBreak, onClick: () => breakLinks(menuTargetItems().map((it) => it.id)) }]
             : []),
-          ...(menu.item.type === 'comment' && menu.item.anchorId
-            ? [{ label: 'Unpin from image', onClick: () => updateItem(menu.item.id, { anchorId: null }) }]
-            : []),
           ...(isElectron() && otherProjects.length
             ? [
                 { separator: true },
@@ -1002,7 +1061,8 @@ export default function DumpBoard({
       : [
           { label: 'Add label', icon: TextT, hint: 'Double-click', onClick: () => addLabel(menu.bgPos) },
           { label: 'Add note', onClick: () => addNote(menu.bgPos) },
-          { label: 'Add comment', onClick: () => addComment(menu.bgPos) },
+          { label: 'Pick a colour', icon: Eyedropper, hint: 'I', onClick: () => pickColour() },
+          { label: 'Sample frame colours', icon: Palette, onClick: () => extractPalettes() },
           { separator: true },
           ...(selectedIds.length
             ? [{ label: 'Copy', icon: Copy, hint: 'Ctrl C', onClick: copySelection }]
@@ -1402,7 +1462,8 @@ export default function DumpBoard({
         <ToolDock
           onAddLabel={() => addLabel()}
           onAddNote={() => addNote()}
-          onAddComment={() => addComment()}
+          onPickColour={pickColour}
+          onExtractPalette={extractPalettes}
           onAddFiles={addFiles}
           onTidy={handleTidy}
           extra={tools}
@@ -1462,6 +1523,9 @@ const SHORTCUTS = [
   ['Stretch freely', 'Shift-drag the handle'],
   ['Add label', 'Double-click'],
   ['Add note', 'Right-click → Add note'],
+  ['Scale a note and its text', 'Drag a corner (side: reflow)'],
+  ['Pick a colour from anywhere', 'I'],
+  ['Copy a swatch\'s hex', 'Double-click it'],
   ['Deselect', 'Esc'],
   ['This cheat-sheet', '?'],
 ]

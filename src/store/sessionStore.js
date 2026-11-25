@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { migrateItems } from '../utils/migrateItems.js'
 import { sessionIO, blankSession } from '../utils/sessionIO.js'
 import { migrateFocus } from '../utils/migrateFocus.js'
 import { useCanvasStore } from './canvasStore.js'
@@ -32,7 +33,9 @@ function hydrateBoard(session, moduleKey) {
   if (!CANVAS_MODULES.includes(moduleKey)) return
   const board = session.modules?.[moduleKey] || {}
   // Object URLs don't survive reloads → flag file-backed items missing.
-  let items = (board.items || []).map((it) => ({ ...it, missing: checkMissing(it) }))
+  // Comments became notes in 1.5 (and pastel notes went saturated) — see
+  // utils/migrateItems.js. In memory only, like the Focus migration below.
+  let items = migrateItems(board.items || []).map((it) => ({ ...it, missing: checkMissing(it) }))
   let maxZ = board.maxZ
   const focus = moduleKey === 'dumpboard' ? session.modules?.focus : null
   const migrated = focus && migrateFocus({ ...board, items }, focus)
