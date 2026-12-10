@@ -17,9 +17,10 @@ import { setItemClipboard, getItemClipboard, getItemClipboardSignature } from '.
 import { copyItemsToClipboard } from '../../utils/systemClipboard.js'
 import { appendBoardItem, landBoardItem } from '../../utils/boardOps.js'
 import { uid } from '../../utils/id.js'
-import { extractVibePalette } from '../../utils/colourExtract.js'
 import CanvasItem from './CanvasItem.jsx'
-import { batchMinScale, scaleBatch } from '../../utils/scaleItems.js'
+import ImagePalette from './ImagePalette.jsx'
+import { batchMinScale, scaleBatch, SWATCH_RATIO } from '../../utils/scaleItems.js'
+import { FRAME_GAP } from '../../utils/frameLayout.js'
 import Connectors from './Connectors.jsx'
 import CanvasToolbar, { ToolDock } from './CanvasToolbar.jsx'
 import MediaLightbox from '../../components/MediaLightbox.jsx'
@@ -31,9 +32,12 @@ import ContextMenu from '../../components/ContextMenu.jsx'
 // Breathe are one-shot layout actions with single-level Ctrl/Cmd+Z undo.
 // Give a copied set of items fresh groupIds so duplicates/pastes form their own
 // independent groups instead of silently merging into the originals.
+// Copies also drop `paletteOf`: a copied swatch row is its own row, not one a
+// later "save palette" on the source picture should replace.
 const remapGroupIds = (arr) => {
   const map = new Map()
-  return arr.map((it) => {
+  return arr.map((orig) => {
+    const { paletteOf, ...it } = orig // eslint-disable-line no-unused-vars
     if (!it.groupId) return it
     if (!map.has(it.groupId)) map.set(it.groupId, uid('group'))
     return { ...it, groupId: map.get(it.groupId) }
@@ -196,6 +200,34 @@ export default function DumpBoard({
     }
   }, [items, selectedIds])
 
+  // What the palette strip samples: a lone selected picture, or a frame picked
+  // as a whole (its pictures together). Null otherwise.
+  const paletteTarget = useMemo(() => {
+    const isPic = (it) => (it.type === 'image' && it.src && !it.missing) || (it.type === 'video' && it.poster && !it.missing)
+    const sel = items.filter((it) => selectedIds.includes(it.id))
+    if (sel.length === 1 && isPic(sel[0]) && !sel[0].placeholder) {
+      const it = sel[0]
+      return { key: it.id, srcs: [it.type === 'video' ? it.poster : it.src], box: { minX: it.x, minY: it.y, maxX: it.x + it.width, maxY: it.y + it.height }, pad: 0 }
+    }
+    if (selection?.grouped) {
+      const members = items.filter((it) => it.groupId === selection.groupId)
+      if (members.length !== sel.length) return null
+      const pics = members.filter(isPic)
+      if (!pics.length) return null
+      return {
+        key: selection.groupId,
+        frame: true,
+        srcs: pics.map((it) => (it.type === 'video' ? it.poster : it.src)),
+        box: { minX: selection.minX - FRAME_PAD, minY: selection.minY - FRAME_PAD, maxX: selection.maxX + FRAME_PAD, maxY: selection.maxY + FRAME_PAD },
+      }
+    }
+    return null
+  }, [items, selectedIds, selection])
+  const savedForTarget = useMemo(
+    () => (paletteTarget ? items.filter((it) => it.type === 'swatch' && it.paletteOf === paletteTarget.key).map((it) => it.color || '') : []),
+    [items, paletteTarget]
+  )
+
   // Group / connector whose label is being edited inline (screen-space overlay).
   const [editingGroup, setEditingGroup] = useState(null)
   // A selection-box (or frame-edge) scale is in progress — hides the toolbar.
@@ -327,11 +359,11 @@ export default function DumpBoard({
 
   // ---- Palette ------------------------------------------------------------
   // Colours live on the board as swatches: circles with their hex. Two ways in:
-  // the eyedropper (any pixel on screen, in or out of Palma) and a frame's
-  // colours (its references' dominant colours, sampled and laid out in a row
-  // under the frame).
+  // the eyedropper (any pixel on screen, in or out of Palma), and the palette
+  // strip that appears under a selected picture or frame (see ImagePalette).
   const SWATCH = 56
-  const SWATCH_GAP = 14
+  const SWATCH_H = Math.round(SWATCH * SWATCH_RATIO) // circle + its hex
+  const SWATCH_GAP = 14 // between eyedropper picks
   const lastPick = useRef(null) // where the previous eyedropper swatch landed
 
   const pickColour = useCallback(async () => {
@@ -353,67 +385,71 @@ export default function DumpBoard({
     const c = centreOfViewport()
     const x = prev ? prev.x + prev.width + SWATCH_GAP : Math.round(c.x - SWATCH / 2)
     const y = prev ? prev.y : Math.round(c.y - SWATCH / 2)
-    const [id] = st.addItems([{ type: 'swatch', color: hex.toLowerCase(), x, y, width: SWATCH, height: SWATCH }])
+    const [id] = st.addItems([{ type: 'swatch', color: hex.toLowerCase(), x, y, width: SWATCH, height: SWATCH_H }])
     lastPick.current = id
   }, [centreOfViewport, flashToast])
 
-  // Sample each frame's colours (the selected frames, else every frame) into a
-  // row of swatches under it. Re-running replaces that frame's previous row.
-  // With no frames, the selected pictures are sampled instead. One undo step.
-  const extractPalettes = useCallback(async () => {
+  // Save palette colours as swatches, collected in a palette frame (a Row
+  // frame named after its source) under the picture or frame they came from.
+  // Each source keeps one palette frame, found through the swatches'
+  // `paletteOf`: a new colour joins it (if it isn't there already) and the row
+  // re-flows; Save all refills it. The source stays selected so you can keep
+  // picking. One undo step.
+  const saveSwatches = useCallback((target, colours, replace = false) => {
     const st = useCanvasStore.getState()
-    const sel = new Set(st.selectedIds)
-    const isPic = (it) => (it.type === 'image' && it.src && !it.missing) || (it.type === 'video' && it.poster)
-    const frames = new Map()
-    for (const it of st.items) if (it.groupId) frames.set(it.groupId, [...(frames.get(it.groupId) || []), it])
-    const picked = [...frames.keys()].filter((g) => frames.get(g).some((it) => sel.has(it.id)))
-    let sets = (picked.length ? picked : [...frames.keys()]).map((g) => ({ key: g, members: frames.get(g), pad: FRAME_PAD }))
-    if (!sets.length) {
-      const pics = st.items.filter((it) => sel.has(it.id) && isPic(it))
-      if (pics.length) sets = [{ key: null, members: pics, pad: 0 }]
+    const row = st.items.filter((it) => it.type === 'swatch' && it.paletteOf === target.key)
+    const have = new Set(row.map((it) => (it.color || '').toLowerCase()))
+    const fresh = replace ? colours : colours.filter((c) => !have.has(c.toLowerCase()))
+    if (!fresh.length) return
+    const step = SWATCH + FRAME_GAP
+    // The palette frame to add to: the one the existing swatches still sit in.
+    const home = !replace && row.find((it) => it.groupId)
+    let frame
+    let x0
+    let y0
+    if (home) {
+      frame = { groupId: home.groupId, groupName: home.groupName, groupColor: home.groupColor, groupLayout: home.groupLayout }
+      const mates = st.items.filter((it) => it.groupId === home.groupId)
+      x0 = Math.max(...mates.map((it) => it.x + it.width)) + FRAME_GAP
+      y0 = Math.min(...mates.map((it) => it.y))
+    } else {
+      // A new palette frame starts under its source — under the whole frame
+      // when the source is a framed picture — leaving room for its own title
+      // chip, then steps down until it clears whatever is already there.
+      const member = !target.frame && st.items.find((it) => it.id === target.key)
+      const srcFrame = target.frame ? target.key : member?.groupId
+      const srcBox = srcFrame && frameBounds(st.items).get(srcFrame)
+      const bottom = srcBox ? srcBox.maxY + FRAME_PAD : target.box.maxY
+      const srcName = srcFrame ? st.items.find((it) => it.groupId === srcFrame)?.groupName : ''
+      frame = { groupId: uid('group'), groupName: srcName ? `${srcName} palette` : 'Palette', groupColor: '#8A8A8A', groupLayout: 'row' }
+      x0 = target.box.minX + FRAME_PAD
+      y0 = bottom + 96
+      const w = fresh.length * step + FRAME_PAD * 2
+      const keep = new Set(replace ? row.map((it) => it.id) : [])
+      // Clear of other items and frames, padding and title chip included.
+      const blocked = (y) =>
+        st.items.some((it) => {
+          if (keep.has(it.id)) return false
+          const pad = it.groupId ? FRAME_PAD : 0
+          return it.x - pad < x0 - FRAME_PAD + w && it.x + it.width + pad > x0 - FRAME_PAD &&
+            it.y - pad - 36 < y + SWATCH_H + FRAME_PAD + 24 && it.y + it.height + pad > y - FRAME_PAD - 36
+        })
+      for (let n = 0; n < 60 && blocked(y0); n++) y0 += 24
     }
-    sets = sets.filter((x) => x.members.some(isPic))
-    if (!sets.length) {
-      flashToast('Frame some references (or select pictures) to sample their colours')
-      return
-    }
-    const load = (src) =>
-      new Promise((res) => {
-        const img = new Image()
-        img.crossOrigin = 'anonymous'
-        img.onload = () => res(img)
-        img.onerror = () => res(null)
-        img.src = src
-      })
-    const rows = []
-    for (const set of sets) {
-      const imgs = (await Promise.all(set.members.filter(isPic).map((it) => load(it.type === 'video' ? it.poster : it.src)))).filter(Boolean)
-      const colours = extractVibePalette(imgs, 6)
-      if (!colours.length) continue
-      const minX = Math.min(...set.members.map((m) => m.x))
-      const maxY = Math.max(...set.members.map((m) => m.y + m.height))
-      rows.push({ key: set.key, colours, x: minX - set.pad, y: maxY + set.pad + 28 })
-    }
-    if (!rows.length) {
-      flashToast('Couldn\'t read colours from those pictures')
-      return
-    }
-    const replace = new Set(rows.map((r) => r.key).filter(Boolean))
-    const stale = useCanvasStore.getState().items.filter((it) => it.type === 'swatch' && replace.has(it.paletteOf)).map((it) => it.id)
-    const parts = rows.flatMap((r) =>
-      r.colours.map((hex, i) => ({
-        type: 'swatch',
-        color: hex,
-        paletteOf: r.key || undefined,
-        x: Math.round(r.x + i * (SWATCH + SWATCH_GAP)),
-        y: Math.round(r.y),
-        width: SWATCH,
-        height: SWATCH,
-      }))
-    )
-    useCanvasStore.getState().replaceItems(stale, parts)
-    flashToast(rows.length === 1 ? `Sampled ${rows[0].colours.length} colours` : `Sampled colours for ${rows.length} frames`)
-  }, [flashToast])
+    const parts = fresh.map((hex, i) => ({
+      type: 'swatch',
+      color: hex.toLowerCase(),
+      paletteOf: target.key,
+      x: Math.round(x0 + i * step),
+      y: Math.round(y0),
+      width: SWATCH,
+      height: SWATCH_H,
+      ...frame,
+    }))
+    // Save all refills the frame in place, so the old swatches go with it.
+    st.replaceItems(replace ? row.map((it) => it.id) : [], parts, { select: false })
+    useCanvasStore.getState().arrangeGroup(frame.groupId)
+  }, [])
 
   // Photo / Video toolbar buttons → add media at the viewport centre (snapped).
   // Persist the file so it survives a reload — the same path the drag-drop intake
@@ -731,7 +767,7 @@ export default function DumpBoard({
     image: { width: 180, height: 226 },
     video: { width: 220, height: 140 },
     note: { width: 150, height: 118 },
-    swatch: { width: 56, height: 56 },
+    swatch: { width: 56, height: Math.round(56 * SWATCH_RATIO) },
   }
   // Reset size: put a picture back at its natural proportions (and drop any
   // crop), rather than the fixed rectangle the old menu entry forced — which on
@@ -750,7 +786,7 @@ export default function DumpBoard({
     })).then((patches) => useCanvasStore.getState().updateItems(patches))
   }
   const duplicate = (item) => {
-    const { id, zIndex, groupId, groupColor, ...rest } = item
+    const { id, zIndex, groupId, groupColor, paletteOf, ...rest } = item // eslint-disable-line no-unused-vars
     addItem({ ...rest, x: snapToGrid(item.x + 24), y: snapToGrid(item.y + 24) })
   }
   // Copy the given items to Palma's cross-board clipboard and mirror them to the
@@ -1062,7 +1098,6 @@ export default function DumpBoard({
           { label: 'Add label', icon: TextT, hint: 'Double-click', onClick: () => addLabel(menu.bgPos) },
           { label: 'Add note', onClick: () => addNote(menu.bgPos) },
           { label: 'Pick a colour', icon: Eyedropper, hint: 'I', onClick: () => pickColour() },
-          { label: 'Sample frame colours', icon: Palette, onClick: () => extractPalettes() },
           { separator: true },
           ...(selectedIds.length
             ? [{ label: 'Copy', icon: Copy, hint: 'Ctrl C', onClick: copySelection }]
@@ -1301,6 +1336,32 @@ export default function DumpBoard({
             )
           })()}
 
+        {/* Palette strip under a selected picture / frame. */}
+        {paletteTarget && !marquee && !panMode && !draggingItems && !boxSizing && (() => {
+          // Clear the chrome the strip would otherwise land on. Below: a frame
+          // near the top has its selection toolbar under it (same rule as the
+          // toolbar below), so the strip drops under that. Flipped above (box
+          // near the dock): a frame has its title chip and usually its toolbar
+          // up there; a lone picture has its link dot.
+          const frame = paletteTarget.frame
+          const toolbarBelow = frame && panY + selection.minY * zoom - (FRAME_PAD * zoom + 34) < 56
+          return (
+          <ImagePalette
+            srcs={paletteTarget.srcs}
+            box={paletteTarget.box}
+            panX={panX}
+            panY={panY}
+            zoom={zoom}
+            viewH={canvasRef.current?.clientHeight || 800}
+            offset={toolbarBelow ? 46 : 0}
+            flipOffset={frame ? (toolbarBelow ? 30 : 80) : 22}
+            saved={savedForTarget}
+            onSave={(hex) => saveSwatches(paletteTarget, [hex])}
+            onSaveAll={(cols) => saveSwatches(paletteTarget, cols, true)}
+          />
+          )
+        })()}
+
         {/* Floating selection toolbar — Miro-style. Sits above (or below, near the
             top edge) the multi-selection, in screen space. */}
         {selection &&
@@ -1463,7 +1524,6 @@ export default function DumpBoard({
           onAddLabel={() => addLabel()}
           onAddNote={() => addNote()}
           onPickColour={pickColour}
-          onExtractPalette={extractPalettes}
           onAddFiles={addFiles}
           onTidy={handleTidy}
           extra={tools}
@@ -1487,7 +1547,7 @@ export default function DumpBoard({
 
       <AnimatePresence>
         {menu && (
-          <ContextMenu key="item-menu" x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
+          <ContextMenu key={`menu-${menu.x}-${menu.y}`} x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
         )}
       </AnimatePresence>
     </div>
@@ -1525,6 +1585,7 @@ const SHORTCUTS = [
   ['Add note', 'Right-click → Add note'],
   ['Scale a note and its text', 'Drag a corner (side: reflow)'],
   ['Pick a colour from anywhere', 'I'],
+  ['Save a picture\'s colours', 'Select it · click a colour'],
   ['Copy a swatch\'s hex', 'Double-click it'],
   ['Deselect', 'Esc'],
   ['This cheat-sheet', '?'],

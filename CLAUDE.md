@@ -53,10 +53,12 @@ CHANGELOG.md entry, then **build the installer without being asked**.
   (session read/write + 2s debounced autosave + synchronous `flush()`),
   `settingsStore`, `storyboardStore`, `benchStore`. `focusStore` and
   `utils/migrateFocus.js` survive only to migrate old Focus data into frames.
-- Routing: sidebar shell for `/dashboard`, `/library`, `/trash`. Inside
-  `/project/:id/:module` there is no side column: the back arrow, tips and
-  dark-mode toggle sit in the top bar, and the Board's tools float in a dock
-  on the canvas's bottom edge (`ToolDock` in `CanvasToolbar.jsx`).
+- Routing: the app `Sidebar` (nav, every project, tips, theme) is on every
+  route, including inside `/project/:id/:module`. The Board's tools float in a
+  dock on the canvas's bottom edge (`ToolDock` in `CanvasToolbar.jsx`).
+- Colour: selecting a picture or whole frame shows its palette
+  (`ImagePalette.jsx`); clicking a colour saves a `swatch` item into that
+  source's palette frame (a Row frame found via the swatches' `paletteOf`). The dock's eyedropper (I) uses Chromium's `EyeDropper`.
 - Exports (`utils/captureBoard.js`) draw the board as it looks — frames,
   labels (own `fontSize`), connectors via `connectorPath.js`. Video remux uses
   the bundled `ffmpeg-static` dependency (asar-unpacked).

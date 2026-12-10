@@ -5,6 +5,38 @@ All notable changes to Palma are recorded here. Versions follow
 installer — electron-updater downloads only the changed blocks against the
 previously installed version (via the `.blockmap` published with each build).
 
+## [1.5.1] — 2026-11-27 · beta
+
+### Changed
+- **Palettes appear on click.** Select a picture and its palette floats just
+  under it. Click a colour to save it as a swatch (it goes into that picture's
+  palette frame), or use the save button to keep the whole palette. The picture
+  stays selected so you can keep picking, and saved colours show a tick.
+  Selecting a frame by its title chip shows the frame's combined palette. The
+  Palette menu is gone.
+  Near the dock the strip moves above the picture or frame, clear of its
+  title chip, link dot and selection toolbar.
+- **Saved colours collect in a palette frame.** The first colour you save
+  from a picture (or frame) starts a Row frame called "Palette" (or "<frame
+  name> palette") below it. Later colours from the same source join that frame,
+  and Save all refills it. It's a normal frame, so you can rename it, recolour
+  it, move it by its title, or export it like any other. A colour saved from a
+  picture inside a frame starts its palette below that frame, and a new palette
+  frame steps down past anything already there. Each swatch's box now includes
+  its hex, so frames and selection leave room for the label, and a selected
+  swatch gets a ring around just the circle.
+- **Eyedropper in the dock.** One button (or **I**) samples any pixel on
+  screen straight into a swatch.
+- **The project sidebar is back.** The app sidebar stays up inside a project
+  and now lists every project, not just the five most recent. The open project
+  is highlighted on Board, Storyboard and Notes alike. Order is by creation date
+  so the list doesn't reshuffle as you switch. Tips and the light/dark switch
+  live in the sidebar again.
+- **Right-click menu animation.** The menu springs out of the cursor,
+  sharpening from a soft blur as it lands, with its rows cascading in. Near a
+  window edge it opens toward free space and still unfolds from the cursor.
+  With reduced motion turned on, it just fades.
+
 ## [1.5.0] — 2026-11-25 · beta
 
 ### Added

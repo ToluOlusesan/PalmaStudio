@@ -261,8 +261,9 @@ export const useCanvasStore = create((set, get) => ({
   // Remove several items at once (multi-select delete) — one undo entry. Also
   // prunes any connectors that touched a removed item.
   // Remove some items and add others as ONE undo step (re-sampling a frame's
-  // palette swaps its old swatch row for a new one). Selects the new items.
-  replaceItems: (removeIds = [], partials = []) => {
+  // palette swaps its old swatch row for a new one). Selects the new items
+  // unless `select: false` (the palette strip keeps its picture selected).
+  replaceItems: (removeIds = [], partials = [], { select = true } = {}) => {
     if (!removeIds.length && !partials.length) return []
     get().pushHistory()
     const kill = new Set(removeIds)
@@ -272,7 +273,7 @@ export const useCanvasStore = create((set, get) => ({
       items: [...s.items.filter((it) => !kill.has(it.id)), ...added],
       edges: s.edges.filter((e) => !kill.has(e.from) && !kill.has(e.to)),
       maxZ,
-      selectedIds: added.map((it) => it.id),
+      selectedIds: select ? added.map((it) => it.id) : s.selectedIds.filter((x) => !kill.has(x)),
       selectedEdgeId: null,
     }))
     return added.map((it) => it.id)

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef } from 'react'
 import {
-  Cursor, Hand, TextT, NotePencil, Palette, Eyedropper, Swatches, UploadSimple, Broom, Export,
+  Cursor, Hand, TextT, NotePencil, Eyedropper, UploadSimple, Broom, Export,
 } from '@phosphor-icons/react'
 import { useCanvasStore } from '../../store/canvasStore.js'
 
@@ -87,7 +87,7 @@ function DockSep() {
 // Pan), the things you can put on the board, then Tidy — a solid, captioned
 // chip so the one-click clean-up is impossible to miss. (Connecting items is
 // the dot above each card, or the L key.)
-export function ToolDock({ onAddLabel, onAddNote, onPickColour, onExtractPalette, onAddFiles, onTidy, extra }) {
+export function ToolDock({ onAddLabel, onAddNote, onPickColour, onAddFiles, onTidy, extra }) {
   const tool = useCanvasStore((s) => s.tool)
   const setTool = useCanvasStore((s) => s.setTool)
   const fileRef = useRef(null)
@@ -109,7 +109,7 @@ export function ToolDock({ onAddLabel, onAddNote, onPickColour, onExtractPalette
       <DockSep />
       <DockBtn icon={TextT} label="Label" hint="Double-click" onClick={onAddLabel} />
       <DockBtn icon={NotePencil} label="Note" onClick={onAddNote} />
-      <PaletteBtn onPick={onPickColour} onExtract={onExtractPalette} />
+      <DockBtn icon={Eyedropper} label="Eyedropper — pick any colour on screen" hint="I" onClick={onPickColour} />
       <DockBtn icon={UploadSimple} label="Import photo or video" onClick={() => fileRef.current?.click()} />
       <DockSep />
       <button
@@ -132,54 +132,3 @@ export function ToolDock({ onAddLabel, onAddNote, onPickColour, onExtractPalette
   )
 }
 
-// Palette: a dock button opening two ways to put colour on the board — the
-// eyedropper (any pixel on screen) and sampling frames' colours into swatches.
-function PaletteBtn({ onPick, onExtract }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e) => {
-      if (!ref.current?.contains(e.target)) setOpen(false)
-    }
-    const esc = (e) => e.key === 'Escape' && setOpen(false)
-    document.addEventListener('pointerdown', away, true)
-    window.addEventListener('keydown', esc)
-    return () => {
-      document.removeEventListener('pointerdown', away, true)
-      window.removeEventListener('keydown', esc)
-    }
-  }, [open])
-  const Row = ({ icon: Icon, label, sub, hint, onClick }) => (
-    <button
-      onClick={() => {
-        setOpen(false)
-        onClick?.()
-      }}
-      className="flex items-start gap-2.5 w-full px-2.5 py-2 rounded-lg text-left hover:bg-[var(--sand-hover)] transition-colors"
-    >
-      <Icon size={17} className="mt-px text-ink-2 shrink-0" />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center justify-between gap-3 text-[12px] text-ink leading-tight">
-          {label}
-          {hint && <span className="text-[10px] font-mono text-ink-3">{hint}</span>}
-        </span>
-        <span className="block text-[11px] text-ink-3 leading-snug mt-0.5">{sub}</span>
-      </span>
-    </button>
-  )
-  return (
-    <div ref={ref} className="relative">
-      <DockBtn icon={Palette} label="Palette" hint="I · eyedropper" active={open} tip={!open} onClick={() => setOpen((v) => !v)} />
-      {open && (
-        <div
-          className="pop-in glass-bar absolute bottom-full left-1/2 -translate-x-1/2 mb-3 w-[236px] rounded-[12px] p-1"
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <Row icon={Eyedropper} label="Pick a colour" hint="I" sub="Sample any pixel on screen into a swatch" onClick={onPick} />
-          <Row icon={Swatches} label="Sample frame colours" sub="Selected frames, or every frame — a row of swatches under each" onClick={onExtract} />
-        </div>
-      )}
-    </div>
-  )
-}

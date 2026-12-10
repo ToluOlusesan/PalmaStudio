@@ -643,7 +643,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
           ...(selected || dragging
             ? {
                 boxShadow:
-                  (selected ? '0 0 0 1.5px var(--accent), ' : '') +
+                  (selected && !isSwatch ? '0 0 0 1.5px var(--accent), ' : '') +
                   (isLabel || isSwatch ? '0 0 0 0 transparent' : dragging ? 'var(--shadow-lifted)' : 'var(--shadow-soft)'),
               }
             : {}),
@@ -667,7 +667,7 @@ function CanvasItem({ item, zoom = 1, selected, panMode, animating, onContextMen
         ) : isLabel ? (
           <LabelItem item={item} editing={editing} setEditing={setEditing} updateItem={updateItem} />
         ) : isSwatch ? (
-          <SwatchItem item={item} />
+          <SwatchItem item={item} selected={selected} />
         ) : (
           <NoteItem
             item={item}
@@ -917,10 +917,15 @@ function NoteItem({ item, zoom = 1, editing, setEditing, updateItem }) {
 }
 
 // A saved colour: a circle in the colour with its hex beneath. Double-click
-// copies the hex. The hex is in canvas px so it scales with the swatch.
-function SwatchItem({ item }) {
+// copies the hex. The item's box holds both (height = SWATCH_RATIO × width),
+// so frames, selection and exports all leave room for the hex; swatches from
+// before that (square boxes) let the hex hang below as they always did. The
+// hex is in canvas px so it scales with the swatch.
+function SwatchItem({ item, selected }) {
   const [copied, setCopied] = useState(false)
   const hex = (item.color || '#888888').toUpperCase()
+  const d = Math.min(item.width, item.height)
+  const inBox = item.height > item.width
   return (
     <div
       className="w-full h-full relative"
@@ -934,12 +939,17 @@ function SwatchItem({ item }) {
       }}
     >
       <div
-        className="w-full h-full rounded-full"
-        style={{ background: item.color, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12), var(--shadow-soft)' }}
+        className="rounded-full mx-auto"
+        style={{
+          width: d,
+          height: d,
+          background: item.color,
+          boxShadow: (selected ? '0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent), ' : 'inset 0 0 0 1px rgba(0,0,0,0.12), ') + 'var(--shadow-soft)',
+        }}
       />
       <div
-        className="absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap font-mono tabular-nums text-ink-2 select-none"
-        style={{ fontSize: Math.max(9, item.width * 0.15), marginTop: item.width * 0.08 }}
+        className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap font-mono tabular-nums text-ink-2 select-none ${inBox ? '' : 'top-full'}`}
+        style={{ fontSize: Math.max(9, d * 0.15), ...(inBox ? { top: d + d * 0.08 } : { marginTop: d * 0.08 }) }}
       >
         {copied ? 'Copied' : hex}
       </div>

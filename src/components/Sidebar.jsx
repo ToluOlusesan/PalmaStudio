@@ -24,10 +24,12 @@ export default function Sidebar() {
   const toggleDarkMode = useSettingsStore((s) => s.toggleDarkMode)
   const replayTips = useSettingsStore((s) => s.replayTips)
 
-  const recents = [...projects]
+  // Every project, newest first by creation — a stable order, since the
+  // sidebar now stays up inside a project and sorting by last-opened would
+  // make the list jump under your cursor each time you switch.
+  const all = [...projects]
     .filter((p) => !p.deleted)
-    .sort((a, b) => new Date(b.lastOpened) - new Date(a.lastOpened))
-    .slice(0, 5)
+    .sort((a, b) => new Date(b.created || 0) - new Date(a.created || 0))
 
   const trashCount = projects.filter((p) => p.deleted).length
 
@@ -93,18 +95,20 @@ export default function Sidebar() {
           )}
         </div>
 
-        {recents.length > 0 && (
+        {all.length > 0 && (
           <>
             {collapsed ? (
               <div className="h-px my-3 mx-1 bg-[var(--border)]" />
             ) : (
-              <SectionLabel>Recent</SectionLabel>
+              <SectionLabel>All projects</SectionLabel>
             )}
             <div className="flex flex-col gap-0.5">
-              {recents.map((p) => (
+              {all.map((p) => (
                 <NavItem
                   key={p.id}
-                  to={`/project/${p.id}/dumpboard`}
+                  // The bare project path redirects to the Board, and as a
+                  // prefix it keeps the row lit on Storyboard and Notes too.
+                  to={`/project/${p.id}`}
                   icon={cover(p)}
                   label={p.name}
                   collapsed={collapsed}

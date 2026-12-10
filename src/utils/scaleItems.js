@@ -11,8 +11,10 @@ export const LABEL_FS_MAX = 240
 export const NOTE_FS = 13
 export const NOTE_FS_MIN = 9
 export const NOTE_FS_MAX = 160
-// A colour swatch's smallest diameter.
+// A colour swatch's smallest diameter, and its box's height-to-width ratio
+// (the circle plus room for its hex underneath).
 export const SWATCH_MIN = 24
+export const SWATCH_RATIO = 1.36
 
 // Smallest uniform scale a batch can take before any member hits its minimum
 // size (a label's floor is its minimum type size).

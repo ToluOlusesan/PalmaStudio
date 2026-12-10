@@ -265,21 +265,22 @@ function drawTextCard(ctx, it, x, y, w, h, scale = 1, theme = 'light') {
 // A colour swatch: the filled circle and its hex underneath, as on the board.
 function drawSwatch(ctx, it, theme = 'light') {
   const pal = THEME[theme] || THEME.light
-  const r = it.width / 2
+  const d = Math.min(it.width, it.height)
+  const r = d / 2
   ctx.save()
   ctx.beginPath()
-  ctx.arc(it.x + r, it.y + r, r, 0, Math.PI * 2)
+  ctx.arc(it.x + it.width / 2, it.y + r, r, 0, Math.PI * 2)
   ctx.fillStyle = it.color || '#888888'
   ctx.fill()
   ctx.lineWidth = 1
   ctx.strokeStyle = pal.inkSoft
   ctx.stroke()
-  const fs = Math.max(9, it.width * 0.15)
+  const fs = Math.max(9, d * 0.15)
   ctx.font = `${fs}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'top'
   ctx.fillStyle = pal.inkMute
-  ctx.fillText((it.color || '').toUpperCase(), it.x + r, it.y + it.width + it.width * 0.08)
+  ctx.fillText((it.color || '').toUpperCase(), it.x + it.width / 2, it.y + d + d * 0.08)
   ctx.restore()
 }
 
@@ -406,7 +407,7 @@ export async function renderBoard(
     minY = Math.min(minY, it.y)
     maxX = Math.max(maxX, it.x + it.width)
     // A swatch's hex hangs below its circle.
-    maxY = Math.max(maxY, it.y + it.height + (it.type === 'swatch' ? it.width * 0.4 : 0))
+    maxY = Math.max(maxY, it.y + it.height + (it.type === 'swatch' ? Math.max(0, it.width * 1.4 - it.height) : 0))
   }
   // Frames grow the box by their padding, plus the title chip above.
   const boxes = frames ? frameBoxes(drawable, allItems) : []
