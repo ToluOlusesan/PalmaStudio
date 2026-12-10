@@ -60,33 +60,13 @@ async function logoPng(fillHex, hPx) {
   return { dataUrl: `data:image/png;base64,${buf.toString('base64')}`, w: wPx, h: Math.round(hPx) }
 }
 
-// ------------------------------------------------------------------ grain --
-async function grainTile(size = 300) {
-  const raw = Buffer.alloc(size * size * 4)
-  for (let i = 0; i < raw.length; i += 4) {
-    const v = Math.floor(Math.random() * 255)
-    raw[i] = v; raw[i + 1] = v; raw[i + 2] = v; raw[i + 3] = 12
-  }
-  const buf = await sharp(raw, { raw: { width: size, height: size, channels: 4 } }).png().toBuffer()
-  return `data:image/png;base64,${buf.toString('base64')}`
-}
-
-function paintGrain(tile, tileSize = 300) {
-  for (let y = 0; y < H; y += tileSize) {
-    for (let x = 0; x < W; x += tileSize) {
-      pdf.addImage(tile, 'PNG', x, y, Math.min(tileSize, W - x), Math.min(tileSize, H - y))
-    }
-  }
-}
-
 // --------------------------------------------------------------- chrome ----
-let grain, logoDark
+let logoDark
 let pageNum = 2 // cover (unnumbered) + Contents (02) already used
 
 function paper() {
   pdf.setFillColor(...PAPER)
   pdf.rect(0, 0, W, H, 'F')
-  paintGrain(grain)
 }
 
 function eyebrow(text, num) {
@@ -284,7 +264,6 @@ function keyCombo(comboStr, x, y) {
 // Build the document
 // ==================================================================== =====
 async function build() {
-  grain = await grainTile()
   logoDark = (await logoPng('#0a0a0a', 200)).dataUrl
 
   // ---------------------------------------------------------------- cover --
@@ -300,7 +279,7 @@ async function build() {
 
   pdf.setFont('DMSerif', 'italic'); pdf.setFontSize(15); pdf.setTextColor(40)
   const sub = pdf.splitTextToSize(
-    'A local-first creative suite for gathering, arranging, and focusing visual references — from first inbox drop to a client-ready brief.',
+    'A local-first creative suite for gathering, arranging and framing visual references — from first inbox drop to a client-ready brief.',
     W - 2 * M - 60
   )
   pdf.text(sub, M, H * 0.62 + 90)
@@ -315,26 +294,381 @@ async function build() {
   footer('Palma — User Guide')
 
   // -------------------------------------------------------------- contents --
+  // The page is made now and filled in at the end, from the sections as they
+  // were actually laid out, so its page numbers can never drift.
   pdf.addPage(); paper()
   eyebrow('Contents', 2)
   heading("What's inside", M + 60)
   footer('Contents')
+  const toc = []
+  const section = (num, label, caption, tocTitle) => {
+    newPage(`${num} — ${label}`, caption)
+    toc.push([num, tocTitle || caption, String(pageNum).padStart(2, '0')])
+  }
 
-  const toc = [
-    ['01', 'What is Palma', '03'],
-    ['02', 'Projects & the Dashboard', '04'],
-    ['03', 'The Dump Board', '05'],
-    ['04', 'Notes, comments & connectors', '07'],
-    ['05', 'Keyboard shortcuts', '08'],
-    ['06', 'Focus — zones & curation', '09'],
-    ['07', 'Storyboard — sequencing shots', '10'],
-    ['08', 'Scratchpad', '11'],
-    ['09', 'Library', '12'],
-    ['10', 'Exporting & the Process Brief', '13'],
-    ['11', 'The Palma Clipper (coming soon)', '14'],
-    ['12', 'Appearance — light & dark', '15'],
-    ['13', 'Tips for a clean workflow', '16'],
+  const CW = W - 2 * M
+  const P = (text, yy, opts = {}) => richParagraph(text, M, yy, CW, { lineHeight: 16, ...opts })
+
+  // ------------------------------------------------------------ 01 intro ----
+  section('01', 'Introduction', 'What is Palma')
+  let y = heading('What is Palma', M + 60)
+  y = dek("Palma is a quiet place to collect what you find, arrange what matters, and hand off what's ready — without the board struggling to look like software.", y + 26, CW)
+  y += 14
+  y = P("Most reference tools try to impress you. Palma tries to get out of the way. The app is plain and paper-like: a flat near-white board, ink-dark text and monochrome tools. Colour is kept for the things that are actually yours — your pictures, the frames you draw around them, your notes and the swatches you save.", y)
+  y += 12
+  y = P('Every project has three tabs along the top:', y)
+  y += 10
+  y = bulletList([
+    '**Board** — an infinite canvas. Drop anything here: images, videos, GIFs, screenshots, links. Then frame the strongest references into named directions, label them, link them, and pull their colours out as a palette.',
+    '**Storyboard** — when order matters, references become a numbered sequence of shots with action, camera and timing.',
+    '**Notes** — a ruled page per project, for the thinking that does not belong on the board.',
+  ], M, y, CW)
+  y += 4
+  y = P("Everything lives inside a **project** — a self-contained folder on disk. Projects don't talk to each other except when you explicitly copy something between them, so a client's work never bleeds into another's.", y)
+  y += 16
+  calloutBox('Local-first, by design.', 'Palma writes your work straight to a project folder on your machine as you go — not to a server. Open the folder in Explorer/Finder any time; the assets are real files, not opaque app data.', M, y, CW)
+
+  // ---------------------------------------------------------- 02 projects ----
+  section('02', 'Getting started', 'Projects & the Dashboard')
+  y = heading('Projects & the Dashboard', M + 60)
+  y += 26
+  y = P("The Dashboard is where every project lives as a card — a snapshot of its board, a name, and a last-opened date. It's the front door of the app.", y)
+  y += 16
+
+  y = subhead('Creating a project', y)
+  y = P('Click **New project** in the sidebar (or on the Dashboard). Give it a name and, on desktop, a folder — Palma scaffolds an `assets/` folder inside it and writes a `palma.json` session file that holds the project\'s structure. That file is the single source of truth for everything you build.', y)
+  y += 18
+
+  y = subhead('The sidebar', y)
+  y = P('The sidebar stays beside you inside a project too. Under **All projects** it lists every project, newest first, so switching between two boards is one click. Its foot holds the tips and the light/dark switch, and it collapses to a narrow strip when you want the room.', y)
+  y += 18
+
+  y = subhead('Recolouring a project', y)
+  y = P("Open a project card's `…` menu to pick a colour swatch. That colour becomes the project's chip in the sidebar — the dashboard card itself always shows a real snapshot of the board, never a flat colour, so you can recognise a project at a glance.", y)
+  y += 14
+  const swatches = ['#17171a', '#a9772e', '#a2512f', '#93304f', '#6a3f8f', '#3d5a78']
+  const swW = 58, swH = 58, swGap = 12
+  swatches.forEach((hex, i) => {
+    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16)
+    pdf.setFillColor(r, g, b)
+    pdf.roundedRect(M + i * (swW + swGap), y, swW, swH, 5, 5, 'F')
+  })
+  y += swH + 22
+
+  y = subhead('The Inbox project', y)
+  P('Palma keeps one special project called **Inbox** as a landing zone. Once the **Palma Clipper** browser extension ships _(coming soon)_, images you save while no project is open will land here; open any project first and the clip goes straight to that project\'s board instead.', y)
+
+  // ------------------------------------------------------------- 03 board ----
+  section('03', 'The Board', 'The Board')
+  y = heading('The Board', M + 60)
+  y = dek('An infinite, flat canvas — the creative inbox. Messy on purpose.', y + 26, CW)
+  y += 14
+  y = P("Everything starts here. There's no \"wrong\" way to use the board — drop things in, move them around, frame what belongs together, and don't worry about tidiness until you actually need it.", y)
+  y += 16
+
+  y = subhead('The tool dock', y)
+  y = P("The board's tools float in a dock along its bottom edge: **Select** (`V`) and **Pan** (`H`), then **Label**, **Note**, the **Eyedropper** (`I`) and **Import**, then **Tidy** — a labelled chip that packs the board into neat rows in one click, with a single-step undo. **Export** sits at the end of the dock.", y)
+  y += 18
+
+  y = subhead('Getting things onto the board', y)
+  y = bulletList([
+    '**Drag & drop** — images, videos or GIFs from your file manager or a browser window.',
+    '**Paste** — a copied screenshot, an image from another app, a URL, or plain text. Images become image cards, a direct image link becomes an image, anything else becomes a note.',
+    '**Import** in the dock opens a file picker for photos and videos.',
+    '**The Palma Clipper** _(coming soon)_ — right-click any image on the web and save it straight to the open project (see section 12).',
+  ], M, y, CW, { gap: 6 })
+  y += 8
+
+  y = subhead('Moving around', y)
+  const moves = [
+    ['Pan', 'Space-drag, middle-mouse drag, or the Pan tool (H)'],
+    ['Zoom', 'Ctrl-scroll, trackpad pinch, or the zoom control (10%–800%)'],
+    ['Select', 'Click an item; Shift-click to add to the selection'],
+    ['Marquee select', 'Drag on empty board to box-select everything inside'],
+    ['Zoom levels', 'Click the zoom percentage for Fit and the round stops'],
+    ['Fit the board', 'Ctrl 1 (Ctrl 2 fits just the selection, Ctrl 0 is 100%)'],
   ]
+  for (const [action, how] of moves) {
+    pdf.setFont('Inter', 'bold'); pdf.setFontSize(10); pdf.setTextColor(INK)
+    pdf.text(action, M, y)
+    pdf.setFont('Inter', 'normal'); pdf.setFontSize(10); pdf.setTextColor(70)
+    pdf.text(how, M + 130, y)
+    y += 16
+  }
+
+  newPage('03 — The Board', 'Sizing, GIFs & organising')
+  y = heading('Sizing, GIFs & organising', M + 60)
+  y += 26
+
+  y = subhead('Sizing a picture: scale vs. crop', y)
+  y = P('Select an image or clip and its handles appear — one at each corner, plus a bar on the left and right edge. Each handle pins the side opposite it. **Drag to scale** — the proportions stay locked, so a reference is never accidentally stretched. **Ctrl-drag the handle to crop** instead: the frame closes in while the picture stays the same size, and **Ctrl-dragging the picture itself** slides it inside that crop. **Shift-drag** is a free resize, for when you really do mean to squash something. **Reset size** (right-click) puts a picture back at its natural proportions.', y)
+  y += 18
+
+  y = subhead('GIFs and clips', y)
+  y = P('Drop a GIF and it plays on the board — with a real transport, not just a looping picture. Hover the card for **Play/Pause** and a **frame scrubber**: pause holds the exact frame you were looking at, and the camera button drops the current frame onto the board as its own still. Video clips scrub and stream the same way; clips your system can\'t play directly are converted on the spot, with nothing extra to install.', y)
+  y += 18
+
+  y = subhead('Organising', y)
+  y = P('Select two or more items and a floating toolbar appears above the selection: align (left/centre/right, top/middle/bottom), distribute evenly, frame, or lock. Drag the edge handles of a multi-selection to scale the whole set together.', y)
+  y += 18
+
+  y = subhead('Copy & paste — inside Palma and out', y)
+  y = P('`Ctrl C` copies the selection to Palma\'s own clipboard _and_ to your system clipboard — a single image copies as real image bytes (paste it into Photoshop, Discord, anywhere). `Ctrl V` is one smart paste: an image on your system clipboard pastes as an image; otherwise Palma prefers your last in-app copy (so frames and positions come back intact).', y)
+  y += 14
+  calloutBox('Grid snap is always on.', 'Every item settles onto a 24px grid as you drop or release it, so boards stay crisp without you fighting alignment by eye.', M, y, CW)
+
+  // ------------------------------------------------------------ 04 frames ----
+  section('04', 'Curation', 'Frames')
+  y = heading('Frames', M + 60)
+  y = dek("Where the board is deliberately messy, frames are where a project's point of view gets built.", y + 26, CW)
+  y += 14
+  y = P('Select the references that belong together and press `Ctrl G` (or **Frame selection** in the toolbar). They gain a coloured outline, a soft wash and a title chip — name it after the direction it holds: colour, type, material, motion, composition, whatever the project needs.', y)
+  y += 18
+
+  y = subhead('Layouts', y)
+  y = P('A frame toolbar offers four layouts: **Free** leaves everything where you put it, while **Grid**, **Masonry** and **Row** arrange the members with an even gap and re-flow whenever something changes. Pictures are never cropped to fit.', y)
+  y += 18
+
+  y = subhead('Working inside a frame', y)
+  y = bulletList([
+    '**Click the title chip** to pick the whole frame — drag it to move everything together, or drag its edge handles to scale it.',
+    '**Click a member** to select just that item. Drag it within a Grid, Masonry or Row frame and the frame re-flows around its new spot; drag it out to free it, or onto another frame to move it there.',
+    '**Click the colour dot** on the title chip (or the palette button in the toolbar) to choose from ten swatches or a custom colour.',
+    '**Duplicate as new direction** copies a frame beside the original ("Mood" becomes "Mood B"), so you can try a variation without losing the first.',
+    '**Rename** and **Unframe** sit in the same toolbar; `Ctrl Shift G` unframes from the keyboard.',
+  ], M, y, CW, { gap: 6 })
+  y += 8
+  calloutBox('Frames travel.', 'Export can render chosen frames on their own — one PDF page each — and the Process Brief is built from them. See section 11.', M, y, CW)
+
+  // ---------------------------------------------------------- 05 palettes ----
+  section('05', 'Colour', 'Palettes & swatches')
+  y = heading('Palettes & swatches', M + 60)
+  y = dek('Colour lives on the board as swatches: a circle in the colour, with its hex beneath.', y + 26, CW)
+  y += 14
+
+  y = subhead('A palette from your pictures', y)
+  y = P("Select a single picture — or pick a whole frame by its title chip — and its palette appears in a strip just under it. **Click a colour** to save it as a swatch; **Save all** keeps the whole palette. Saved colours collect in their own **palette frame** beside the source, named after it (a frame called \"Mood\" gets \"Mood palette\"). Saving more colours from the same source adds to that frame instead of starting another.", y)
+  y += 18
+
+  y = subhead('The eyedropper', y)
+  y = P('Press `I` (or the eyedropper in the dock) to sample any pixel on your screen — inside Palma or in any other app. Each pick lands as a swatch, and further picks line up in a row beside it.', y)
+  y += 18
+
+  y = subhead('Using swatches', y)
+  y = P('**Double-click a swatch** to copy its hex. Swatches move, scale, frame, link and export like any other item, so a palette can sit right next to the references it came from.', y)
+  y += 14
+  const pal = ['#2b2a28', '#8a6a4f', '#c9a27e', '#e9dcc8', '#6f7f6a', '#3d5a78']
+  const sw = 46, sg = 26
+  pal.forEach((hex, i) => {
+    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16)
+    const cx = M + i * (sw + sg)
+    pdf.setFillColor(r, g, b)
+    pdf.circle(cx + sw / 2, y + sw / 2, sw / 2, 'F')
+    pdf.setFont('Mono', 'normal'); pdf.setFontSize(8); pdf.setTextColor(90)
+    pdf.text(hex.toUpperCase(), cx + sw / 2, y + sw + 14, { align: 'center' })
+  })
+
+  // ------------------------------------------------- 06 labels, notes, links --
+  section('06', 'Annotation', 'Labels, notes & links')
+  y = heading('Labels, notes & links', M + 60)
+  y += 26
+
+  y = subhead('Labels', y)
+  y = P('**Double-click empty board** for a label: bare text with no card, like a floating topic in a mind map. It sizes itself to the text; `Enter` finishes (`Shift Enter` for a new line), and an empty label removes itself. Select a label and drag any handle to scale its text; right-click and choose **Reset text size** goes back to the default.', y)
+  y += 18
+
+  y = subhead('Notes', y)
+  y = P('Right-click the board and choose **Add note** (or **Note** in the dock) for a sticky note. Notes come in paper, ink and six marker colours — yellow, orange, pink, green, blue and violet — and the text turns light on the dark ones. **Drag a corner** and the text grows or shrinks with the note; the side handles (or Shift) just reflow it.', y)
+  y += 18
+
+  y = subhead('Links', y)
+  y = P('Drag the small dot above any item onto another item to link them — useful for a before/after, a sequence, or a cause and effect. Drop the link on empty board instead and it grows a new linked label. Select a link to make it a **curve**, **elbow** or **straight** line, bend it, dash it, add arrows or a label.', y)
+  y += 18
+
+  y = subhead('Breaking links', y)
+  y = P('Drag either end of a link off onto empty board, **Alt-click** it, or use **Break link** in its toolbar. Right-click an item and choose **Break links** clears every link on it. All of it is undoable.', y)
+  y += 14
+  calloutBox('Comments became notes.', 'Palma 1.5 retired comments: every comment in an older project was turned into a note with the same text and a matching colour, so nothing was lost.', M, y, CW)
+
+  // ------------------------------------------------------- 07 shortcuts -----
+  section('07', 'Reference', 'Keyboard shortcuts')
+  y = heading('Keyboard shortcuts', M + 60)
+  y += 20
+  P('Press `?` on the board any time to bring this list up in-app.', y)
+  y += 26
+
+  const shortcuts = [
+    ['Select / add to selection', 'Click · Shift-click'],
+    ['Marquee select', 'Drag on empty board'],
+    ['Select all', 'Ctrl A'],
+    ['Copy · Paste · Duplicate', 'Ctrl C · Ctrl V · Ctrl D'],
+    ['Frame · Unframe', 'Ctrl G · Ctrl Shift G'],
+    ['Lock · Unlock', 'Ctrl L'],
+    ['Send to Storyboard', 'Ctrl B'],
+    ['Select tool · Pan tool', 'V · H'],
+    ['Connect items', 'Drag the dot above an item'],
+    ['Break a link', 'Alt-click it · drag an end off'],
+    ['Rearrange a frame · take an item out', 'Drag inside it · drag it out'],
+    ['Delete selection', 'Del · Backspace'],
+    ['Nudge (fine with Shift)', 'Arrow keys'],
+    ['Undo · Redo', 'Ctrl Z · Ctrl Shift Z'],
+    ['Pan', 'Space-drag · middle-drag'],
+    ['Zoom', 'Ctrl-scroll · pinch · +/−'],
+    ['100% · Fit board · Fit selection', 'Ctrl 0 · Ctrl 1 · Ctrl 2'],
+    ['Scale media (aspect locked)', 'Drag the corner handle'],
+    ['Scale a frame or selection', 'Drag its edge handles'],
+    ['Crop media · move inside the crop', 'Ctrl-drag the handle · the picture'],
+    ['Stretch freely', 'Shift-drag the handle'],
+    ['Add label', 'Double-click empty board'],
+    ['Add note', 'Right-click, Add note'],
+    ['Scale a note and its text', 'Drag a corner (side: reflow)'],
+    ['Pick a colour from anywhere', 'I'],
+    ["Save a picture's colours", 'Select it · click a colour'],
+    ["Copy a swatch's hex", 'Double-click it'],
+    ['Deselect', 'Esc'],
+    ['This sheet, in-app', '?'],
+  ]
+  const keyLikeCols = new Set(['Select all', 'Copy · Paste · Duplicate', 'Frame · Unframe', 'Lock · Unlock', 'Send to Storyboard', 'Select tool · Pan tool', 'Delete selection', 'Undo · Redo', '100% · Fit board · Fit selection', 'Pick a colour from anywhere', 'Deselect', 'This sheet, in-app'])
+  pdf.setFont('Inter', 'bold'); pdf.setFontSize(8.5); pdf.setTextColor(INK_SOFT)
+  pdf.text('ACTION', M, y, { charSpace: 1 })
+  pdf.text('SHORTCUT', M + 250, y, { charSpace: 1 })
+  y += 8
+  hr(y); y += 16
+  for (const [action, how] of shortcuts) {
+    pdf.setFont('Inter', 'normal'); pdf.setFontSize(9.5); pdf.setTextColor(INK)
+    pdf.text(action, M, y)
+    if (keyLikeCols.has(action)) {
+      keyCombo(how, M + 250, y)
+    } else {
+      pdf.setTextColor(70)
+      pdf.text(how, M + 250, y)
+    }
+    y += 18
+    pdf.setDrawColor(238); pdf.setLineWidth(0.5)
+    pdf.line(M, y - 7, W - M, y - 7)
+  }
+  y += 6
+  calloutBox('On macOS,', 'use **Cmd** wherever this guide shows `Ctrl`.', M, y, CW)
+
+  // ------------------------------------------------------- 08 storyboard ----
+  section('08', 'Sequencing', 'Storyboard', 'Storyboard — sequencing shots')
+  y = heading('Storyboard', M + 60)
+  y = dek('References become an ordered sequence of shots, with timing.', y + 26, CW)
+  y += 14
+  y = P('Where the board is a pile and its frames are a curation, the Storyboard is an **order**. It is deliberately not a canvas: panels reflow into rows and their position in the sequence is the only thing that decides their number, so a board can never show you shot 04 sitting where shot 07 belongs.', y)
+  y += 18
+
+  y = subhead('Getting shots in', y)
+  y = P('Select anything on the board and press `Ctrl B` (or right-click and choose **Send to Storyboard**). Each reference lands as the next shot in the sequence. Only images and clips can be panels. **Add panel** drops an empty frame, which is how you block a story out before you have the pictures for it.', y)
+  y += 18
+
+  y = subhead('Reordering', y)
+  y = P('Drag a panel by its picture and drop it between any two others — a caret shows where it will land, and every panel renumbers itself the moment you let go.', y)
+  y += 18
+
+  y = subhead('Framing', y)
+  y = P('Every panel on a board is the same shape, set once with the **Frame** control (16:9, 2.39:1, 4:3, 1:1, 4:5, 9:16). **Ctrl-drag inside a panel** slides the picture within it and **Ctrl-scroll** zooms it. Framing is remembered proportionally, so changing the frame shape or panel size never distorts the picture.', y)
+  y += 18
+
+  y = subhead('Action, camera, timing', y)
+  y = P('Under each panel: what happens, how the camera moves, and how long the shot holds. The durations add up to the runtime shown at the top left — so a board tells you not just what the piece looks like but how long it runs.', y)
+  y += 14
+  calloutBox('Panels are uniform on purpose.', 'You size them all at once with S / M / L rather than one at a time — a storyboard where one shot is bigger than another is saying something you probably did not mean.', M, y, CW)
+
+  // ------------------------------------------------------------ 09 notes ----
+  section('09', 'Writing', 'Notes')
+  y = heading('Notes', M + 60)
+  y += 26
+  y = P("Every project has one **Notes** page — a single ruled page for the thinking that doesn't belong on a board: brief notes, a client quote, a stray idea, a to-do list.", y)
+  y += 12
+  y = P("It's a lightweight rich-text editor — bold, italic, strikethrough, inline code, headings, quotes and lists — formatted with the toolbar at the top, not typed markdown. Everything saves as you type.", y)
+  y += 18
+
+  y = subhead('The ruled page', y)
+  y = P('The page is ruled like a notebook, in plain monochrome: black lines on white in light mode, white lines on black in dark. List numbers and bullets sit in the margin rather than beside the text, the way you would write them by hand.', y)
+  y += 16
+  calloutBox('Notes travel.', "Anything written here can go into the Process Brief's Notes page on export — see section 11.", M, y, CW)
+
+  // ----------------------------------------------------------- 10 library ----
+  section('10', 'Reference', 'Library')
+  y = heading('Library', M + 60)
+  y += 26
+  y = P('The Library (in the sidebar) is a flat grid of every image and video across every project in Palma — a fast way to find something you remember but can\'t place. Click a thumbnail to open it full-size; a broken reference shows as a clearly labelled placeholder rather than a silent gap, so you always know when a source file has moved or been deleted on disk.', y)
+  y += 12
+  P('Because Palma keeps images by their real disk path (or, for pasted and web content, a stable embedded copy), an asset keeps showing up here across restarts — even if you later reorganise the project\'s board.', y)
+
+  // --------------------------------------------------------- 11 exporting --
+  section('11', 'Sharing your work', 'Exporting & the Process Brief')
+  y = heading('Exporting & the Process Brief', M + 60)
+  y += 26
+  y = P('**Export** (at the end of the board\'s dock) offers three things:', y)
+  y += 10
+  y = bulletList([
+    '**Board** — the whole canvas as it looks, as a PNG or PDF at 1× or 2×: frames with their outline and title, links in their real style, labels at their size, and clips as their poster frame.',
+    '**Frames** — the frames you choose. As a PNG they appear as they sit on the board; as a PDF, each frame gets a page of its own.',
+    '**Process Brief** — a multi-page **landscape** PDF: a cover with the project name, a page for each frame, then — if you keep them ticked — the **Storyboard**, your **Notes**, and **the whole board, at the end**. A preview shows the document before you save it.',
+  ], M, y, CW, { gap: 8 })
+  y += 8
+  y = calloutBox('Light or dark.', "Every export can be drawn in the light or the dark look, and it starts on whichever the app is using. Files are named after the project, and an empty export says so instead of closing silently.", M, y, CW)
+  y += 18
+  P('The Process Brief is the artifact built for sharing outside Palma — with a client, a teammate, or your own archive: the raw material, the directions you framed, and your notes, in one file.', y)
+
+  // ------------------------------------------------------------ 12 clipper --
+  section('12', 'Collecting from the web', 'The Palma Clipper', 'The Palma Clipper (coming soon)')
+  y = heading('The Palma Clipper', M + 60)
+  y += 26
+  y = calloutBox('Coming soon.', 'The Palma Clipper is on the way and not available yet. This section previews how it will work — the right-click "Save image to Palma" option will arrive in a future update.', M, y, CW)
+  y += 18
+  y = P('The Palma Clipper will be a small browser extension (Chrome, Edge, Brave, Arc, and Firefox) that adds a right-click **"Save image to Palma"** option on any image on the web.', y)
+  y += 12
+  const steps = [
+    'Make sure Palma is running — the extension talks to a small local server it hosts on your machine.',
+    'Right-click any image on a page and choose **Save image to Palma**.',
+    "It lands on the open project's board — or the Inbox project if nothing's open.",
+  ]
+  steps.forEach((s, i) => {
+    pdf.setFont('Inter', 'bold'); pdf.setFontSize(10.5); pdf.setTextColor(INK)
+    pdf.text(`${i + 1}.`, M, y + 2)
+    y = richParagraph(s, M + 18, y, CW - 18, { lineHeight: 16 })
+    y += 8
+  })
+  y += 8
+  P("The extension only ever talks to Palma on your own computer — it never sends anything to a remote server, and the local server rejects any request that doesn't come from the extension itself.", y)
+
+  // --------------------------------------------------------- 13 appearance --
+  section('13', 'Appearance', 'Light & dark', 'Appearance — light & dark')
+  y = heading('Light & dark', M + 60)
+  y += 26
+  y = P("Palma starts in a light theme. The **sun/moon switch** at the foot of the sidebar switches the whole app — sidebar, tabs, board, everything — into a soft dark theme. The icon shows what you'll switch _to_: a moon in light mode, a sun in dark mode.", y)
+  y += 12
+  y = P("It's a sticky choice: it doesn't reset when you move between projects or tabs, and it's remembered the next time you open Palma.", y)
+  y += 12
+  P("Dark mode keeps the same flat board and monochrome tools — it's a change of lighting, not a different app. Exports start in whichever look you're using.", y)
+
+  // -------------------------------------------------------------- 14 tips --
+  section('14', 'Workflow', 'Tips for a clean workflow')
+  y = heading('Tips for a clean workflow', M + 60)
+  y += 30
+  const tips = [
+    ['Let the board stay messy', "Resist tidying as you go — the board's first job is to hold everything without judgement. Frame things once you can see what the project needs, and Tidy whatever is left."],
+    ['Frame directions, not folders', "Name each frame after the decision it stands for — \"Warm brass\", \"Night city\" — rather than a category. Duplicate a frame to try a variation without losing the original."],
+    ['Save the palette while you look', "Select a frame and click the colours that matter as you go. The palette frame grows beside it, so the colour story is written down before you forget it."],
+    ['Label instead of relying on memory', "A label or note next to the exact picture it's about survives far longer than a mental note — and a link shows why two references belong together."],
+    ['Export a Process Brief before a review', "It's the fastest way to hand someone the whole story of a project — the raw material, the framed directions, the sequence and your notes — in one file they can open anywhere."],
+  ]
+  for (const [title, body] of tips) {
+    const bodyLines = pdf.splitTextToSize(body, CW - 32)
+    const boxH = bodyLines.length * 15 + 34
+    pdf.setDrawColor(224); pdf.setLineWidth(0.75); pdf.setFillColor(255, 255, 255)
+    pdf.roundedRect(M, y, CW, boxH, 4, 4, 'FD')
+    pdf.setFont('Inter', 'bold'); pdf.setFontSize(10); pdf.setTextColor(INK)
+    pdf.text(title.toUpperCase(), M + 16, y + 20, { charSpace: 0.6 })
+    richParagraph(body, M + 16, y + 38, CW - 32, { lineHeight: 15 })
+    y += boxH + 14
+  }
+
+  // ------------------------------------------------- contents, filled in ----
+  pdf.setPage(2)
   let ty = M + 96
   for (const [num, title, page] of toc) {
     pdf.setFont('Inter', 'normal'); pdf.setFontSize(9.5); pdf.setTextColor(INK_SOFT)
@@ -347,328 +681,7 @@ async function build() {
     pdf.line(M, ty + 10, W - M, ty + 10)
     ty += 33
   }
-
-  const CW = W - 2 * M
-
-  // ------------------------------------------------------------ 01 intro ----
-  newPage('01 — Introduction', 'What is Palma')
-  let y = heading('What is Palma', M + 60)
-  y = dek("Palma is a quiet place to collect what you find, arrange what matters, and hand off what's ready — without the file struggling to look like software.", y + 26, CW)
-  y += 14
-  y = richParagraph(
-    "Most reference tools try to impress you. Palma tries to get out of the way. The whole app reads like paper: a soft near-white canvas, ink-dark text, a faint grain texture under everything. There's exactly one accent colour (near-black), and colour is reserved for the few places it actually carries meaning — group frames, Focus zone tints, comment markers.",
-    M, y, CW, { lineHeight: 16 }
-  )
-  y += 12
-  y = richParagraph('Underneath that restraint is a real working structure, built around three connected spaces:', M, y, CW, { lineHeight: 16 })
-  y += 10
-  y = bulletList([
-    '**Dump Board** — the inbox. Drop anything here: images, videos, screenshots, links, sticky notes. Nothing is precious yet.',
-    '**Focus** — the curation layer. Pull the references that matter into tinted zones, arrange them, annotate them, and write a Direction statement for the project.',
-    '**Scratchpad** — a ruled notebook page per project, for the thinking that doesn\'t belong on the canvas.',
-  ], M, y, CW)
-  y += 4
-  y = richParagraph(
-    "Everything lives inside a **project** — a self-contained folder on disk. Projects don't talk to each other except when you explicitly move or copy something between them, so a client's work never bleeds into another's.",
-    M, y, CW, { lineHeight: 16 }
-  )
-  y += 16
-  calloutBox('Local-first, by design.', 'Palma writes your work straight to a project folder on your machine as you go — not to a server. Open the folder in Explorer/Finder any time; the assets are real files, not opaque app data.', M, y, CW)
-
-  // ---------------------------------------------------------- 02 projects ----
-  newPage('02 — Getting started', 'Projects & the Dashboard')
-  y = heading('Projects & the Dashboard', M + 60)
-  y += 26
-  y = richParagraph("The Dashboard is where every project lives as a card — a snapshot of its Dump Board, a name, and a last-opened date. It's the front door of the app.", M, y, CW, { lineHeight: 16 })
-  y += 16
-
-  y = subhead('Creating a project', y)
-  y = richParagraph('Click **New project** in the sidebar (or on the Dashboard). Give it a name and, on desktop, a folder — Palma scaffolds an `assets/` folder inside it and writes a `palma.json` session file that holds the project\'s structure. That file is the single source of truth for everything you build.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('The Inbox project', y)
-  y = richParagraph('Palma keeps one special project called **Inbox** as a landing zone. Once the **Palma Clipper** browser extension ships _(coming soon)_, images you save while no project is open will land here automatically; open any project first and the clip goes straight to that project\'s Dump Board instead.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Recoloring a project', y)
-  y = richParagraph("Right-click a project card's `…` menu to pick a colour swatch. That colour becomes the project's identity chip in the sidebar's Recent list — the dashboard card itself always shows a real snapshot of the board, never a flat colour, so you can recognise a project at a glance.", M, y, CW, { lineHeight: 16 })
-  y += 14
-  const swatches = ['#17171a', '#a9772e', '#a2512f', '#93304f', '#6a3f8f', '#3d5a78']
-  const swW = 58, swH = 58, swGap = 12
-  swatches.forEach((hex, i) => {
-    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16)
-    pdf.setFillColor(r, g, b)
-    pdf.roundedRect(M + i * (swW + swGap), y, swW, swH, 5, 5, 'F')
-  })
-  y += swH + 22
-
-  y = subhead('The Library', y)
-  richParagraph('The Library tab (sidebar) is a flat, searchable grid of every asset across every project — useful when you remember an image but not which board it\'s on.', M, y, CW, { lineHeight: 16 })
-
-  // -------------------------------------------------------------- 03 dump ----
-  newPage('03 — The Dump Board', 'The Dump Board')
-  y = heading('The Dump Board', M + 60)
-  y = dek('An infinite, dot-gridded canvas — the creative inbox. Messy on purpose.', y + 26, CW)
-  y += 14
-  y = richParagraph("Everything starts here. There's no \"wrong\" way to use the Dump Board — drop things in, move them around, group what belongs together, and don't worry about tidiness until you actually need it.", M, y, CW, { lineHeight: 16 })
-  y += 16
-
-  y = subhead('Getting things onto the board', y)
-  y = bulletList([
-    '**Drag & drop** — images or videos from your file manager or a browser window.',
-    '**Paste** — a copied screenshot, an image from another app, a URL, or plain text. Palma figures out what you pasted: images become image cards, a direct image link becomes an image reference, anything else becomes a note.',
-    '**The toolbar** — Photo/Video buttons open a native file picker.',
-    '**The Palma Clipper** _(coming soon)_ — right-click any image on the web and save it straight to the open project (see section 11).',
-  ], M, y, CW, { gap: 6 })
-  y += 8
-
-  y = subhead('Moving around', y)
-  const moves = [
-    ['Pan', 'Hold Space and drag, or middle-mouse drag'],
-    ['Zoom', 'Ctrl-scroll, trackpad pinch, or the zoom control (10%-800%)'],
-    ['Select', 'Click an item; Shift-click to add to the selection'],
-    ['Marquee select', 'Drag on empty canvas to box-select everything inside'],
-    ['Zoom levels', 'Click the zoom percentage for Fit and the round stops'],
-    ['Fit the board', 'Ctrl 1 (Ctrl 2 fits just the selection, Ctrl 0 is 100%)'],
-  ]
-  for (const [action, how] of moves) {
-    pdf.setFont('Inter', 'bold'); pdf.setFontSize(10); pdf.setTextColor(INK)
-    pdf.text(action, M, y)
-    pdf.setFont('Inter', 'normal'); pdf.setFontSize(10); pdf.setTextColor(70)
-    pdf.text(how, M + 130, y)
-    y += 16
-  }
-  y += 10
-
-  newPage('03 — The Dump Board', 'Sizing, GIFs & organising')
-  y = heading('Sizing, GIFs & organising', M + 60)
-  y += 26
-
-  y = subhead('Sizing a picture: scale vs. crop', y)
-  y = richParagraph('Hover any image or clip and six handles appear — one at each corner, plus a bar on the left and right edge. Each handle pins the side opposite it, so dragging the left one grows the card leftwards rather than nudging the whole thing across. **Drag to scale** — the proportions stay locked, so a reference is never accidentally stretched. **Ctrl-drag the handle to crop** instead: the frame closes in while the picture stays exactly the size it was, and **Ctrl-dragging the picture itself** slides it inside that frame so you choose what to keep. **Shift-drag** is a free resize, for when you really do mean to squash something. A label names the gesture while you drag, and **Reset crop** (right-click) puts it back.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('GIFs', y)
-  y = richParagraph('Drop a GIF and it plays on the board — with a real transport, not just a looping picture. Hover the card for **Play/Pause** and a **frame scrubber**: pause holds the exact frame you were looking at, play carries on from there, and the camera button drops the current frame onto the board as its own still. Paused stays paused when you reopen the project.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Organising', y)
-  y = richParagraph('Select two or more items and a floating toolbar appears above the selection: align (left/centre/right, top/middle/bottom), distribute evenly, group, or lock. A **group** gets its own coloured frame and can be renamed, dragged as one unit, or dissolved later. **Tidy** (canvas toolbar) packs everything into neat rows in one click — with a single-step undo if you don\'t like the result.', M, y, CW, { lineHeight: 16 })
-  y += 14
-  calloutBox('Grid Snap is always on.', 'Every item settles onto a 24px grid as you drop or release it, so boards stay crisp without you fighting alignment by eye.', M, y, CW)
-
-  // --------------------------------------------------------- 04 annotation --
-  newPage('04 — Annotation', 'Notes, comments & connectors')
-  y = heading('Notes, comments & connectors', M + 60)
-  y += 26
-
-  y = subhead('Notes', y)
-  y = richParagraph('**Double-click anywhere on empty canvas** to drop a sticky note — type immediately, click away to save. Notes take a soft paper tint from a small colour palette that appears on hover, so you can colour-code by hand (a blocker note, an idea, a client quote). Note text itself stays a fixed dark ink regardless of theme — like a real sticky note, its ink doesn\'t change colour under different light, even in dark mode.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Comments', y)
-  y = richParagraph('A comment is an annotation **pinned to a specific image** — drag a comment onto a picture and it rides along wherever that image moves. Collapsed, it\'s a small coloured pin; click to expand into a text card, and it re-minimises automatically once you click away (an empty comment just disappears — no clutter).', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Connectors', y)
-  y = richParagraph('Drag from the small dot at the top of any item to another item to draw an arrow between them — useful for showing a before/after, a sequence, or a causal relationship. Double-click a connector to label it; click to select and delete it with `Delete`.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Copy & paste — inside Palma and out', y)
-  richParagraph('`Ctrl C` copies the selection to Palma\'s own clipboard _and_ mirrors it to your system clipboard — a single image copies as real image bytes (paste it into Photoshop, Discord, anywhere), a mixed selection copies as text. `Ctrl V` is one smart paste: an image on your system clipboard always pastes as an image; otherwise Palma prefers your last in-app copy (so groups, positions and disk references come back intact) and falls back to turning outside text or a link into a note or image.', M, y, CW, { lineHeight: 16 })
-
-  // ------------------------------------------------------- 05 shortcuts -----
-  newPage('05 — Reference', 'Keyboard shortcuts')
-  y = heading('Keyboard shortcuts', M + 60)
-  y += 20
-  richParagraph('Press `?` on the Dump Board any time to bring this list up in-app.', M, y, CW, { lineHeight: 16 })
-  y += 26
-
-  const shortcuts = [
-    ['Select / add to selection', 'Click · Shift-click'],
-    ['Marquee select', 'Drag on empty canvas'],
-    ['Select all', 'Ctrl A'],
-    ['Copy · Paste · Duplicate', 'Ctrl C · Ctrl V · Ctrl D'],
-    ['Paste image / text / URL from clipboard', 'Ctrl V'],
-    ['Group · Ungroup', 'Ctrl G · Ctrl Shift G'],
-    ['Lock · Unlock', 'Ctrl L'],
-    ['Send to Focus', 'Ctrl F'],
-    ['Connect items', 'Drag the top link dot'],
-    ['Delete selection', 'Del · Backspace'],
-    ['Nudge (fine with Shift)', 'Arrow keys'],
-    ['Undo · Redo', 'Ctrl Z · Ctrl Shift Z'],
-    ['Pan', 'Space-drag · middle-drag'],
-    ['Zoom', 'Ctrl-scroll · pinch · +/−'],
-    ['100% · Fit board · Fit selection', 'Ctrl 0 · Ctrl 1 · Ctrl 2'],
-    ['Scale media (aspect locked)', 'Drag the corner handle'],
-    ['Crop media', 'Ctrl-drag the corner handle'],
-    ['Reposition inside a crop', 'Ctrl-drag the picture'],
-    ['Stretch freely', 'Shift-drag the corner handle'],
-    ['Add note', 'Double-click empty canvas'],
-    ['Deselect', 'Esc'],
-    ['This shortcut sheet, in-app', '?'],
-  ]
-  const keyLikeCols = new Set(['Select all', 'Copy · Paste · Duplicate', 'Group · Ungroup', 'Lock · Unlock', 'Send to Focus', 'Delete selection', 'Undo · Redo', 'Deselect', 'This shortcut sheet, in-app', '100% · Fit board · Fit selection'])
-  pdf.setFont('Inter', 'bold'); pdf.setFontSize(8.5); pdf.setTextColor(INK_SOFT)
-  pdf.text('ACTION', M, y, { charSpace: 1 })
-  pdf.text('SHORTCUT', M + 260, y, { charSpace: 1 })
-  y += 8
-  hr(y); y += 18
-  for (const [action, how] of shortcuts) {
-    pdf.setFont('Inter', 'normal'); pdf.setFontSize(10); pdf.setTextColor(INK)
-    pdf.text(action, M, y)
-    if (keyLikeCols.has(action)) {
-      keyCombo(how, M + 260, y)
-    } else {
-      pdf.setTextColor(70)
-      pdf.text(how, M + 260, y)
-    }
-    y += 20
-    pdf.setDrawColor(238); pdf.setLineWidth(0.5)
-    pdf.line(M, y - 8, W - M, y - 8)
-  }
-  y += 10
-  calloutBox('On macOS,', 'use **Cmd** wherever this guide shows `Ctrl`.', M, y, CW)
-
-  // ------------------------------------------------------------- 06 focus ---
-  newPage('06 — Curation', 'Focus — zones & curation')
-  y = heading('Focus — zones & curation', M + 60)
-  y = dek("Where the Dump Board is deliberately messy, Focus is where a project's actual point of view gets built.", y + 26, CW)
-  y += 14
-
-  y = subhead('Sending references to Focus', y)
-  y = richParagraph('On the Dump Board, right-click any item (or select several) and choose **Send to Focus**, or press `Ctrl F`. It\'s promoted into Focus\'s **Queue** — a rail of candidates on the right of the Focus board — without leaving the original. Items already sent show a small dot in their corner.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Zones', y)
-  y = richParagraph('A **zone** is a tinted container you drag references into from the Queue. Rename it, recolour it, resize it, and cycle its layout mode — **grid**, **horizontal**, or **vertical** — via the icon in its header. Zones auto-pack their members into a tidy grid, and images are never cropped to fit — they show at their real proportions, letterboxed if needed, so no detail gets hidden.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Notes & pinned comments', y)
-  y = richParagraph('The **Add Note** button in the Focus toolbar drops a freestanding note anywhere on the canvas — the same drag/resize/edit behaviour as a Dump Board note. Each zone\'s header also has a small comment icon: click it to pin a comment directly to that zone. A pinned comment automatically follows the zone wherever it\'s moved or resized — and travels into the Process Brief too (see section 10), listed right below that zone\'s page.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('The Direction statement', y)
-  y = richParagraph("The bar above the canvas holds a single line describing what the project is _for_. It's optional, but it becomes the opening line of the Process Brief cover page — the one place in Palma that reads like a sentence instead of a board.", M, y, CW, { lineHeight: 16 })
-  y += 14
-  calloutBox('The Queue keeps count.', 'A checkmark shows which references are already placed in a zone; anything left un-checked is still waiting to be used.', M, y, CW)
-
-  // -------------------------------------------------------- 07 scratchpad --
-  // ------------------------------------------------------- 07 storyboard ----
-  newPage('07 — Sequencing', 'Storyboard')
-  y = heading('Storyboard', M + 60)
-  y = dek('References become an ordered sequence of shots, with timing.', y + 26, CW)
-  y += 14
-  y = richParagraph('Where the Dump Board is a pile and Focus is a curation, the Storyboard is an **order**. It is deliberately not a canvas: panels reflow into rows and their position in the sequence is the only thing that decides their number, so a board can never show you shot 04 sitting where shot 07 belongs.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Getting shots in', y)
-  y = richParagraph('Select anything on the Dump Board and press `Ctrl B` (or right-click → **Send to Storyboard**). Each reference lands as the next shot in the sequence — there is no queue to place from, because a sequence already knows where a new shot goes. Only images and clips can be panels. **Add panel** drops an empty frame, which is how you block a story out before you have the pictures for it.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Reordering', y)
-  y = richParagraph('Drag a panel by its picture and drop it between any two others — a caret shows where it will land, and every panel renumbers itself the moment you let go.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Framing', y)
-  y = richParagraph('Every panel on a board is the same shape, set once with the **Frame** control (16:9, 2.39:1, 4:3, 1:1, 4:5, 9:16). A picture dropped into a fixed frame is a framing decision, so **Ctrl-drag inside a panel** slides the picture within it and **Ctrl-scroll** zooms it. Framing is remembered proportionally: change the board to a different frame shape or panel size and your compositions follow, without ever distorting the picture.', M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('Action, camera, timing', y)
-  y = richParagraph('Under each panel: what happens, how the camera moves, and how long the shot holds. The durations add up to the runtime shown at the top left — so a board tells you not just what the piece looks like but how long it runs.', M, y, CW, { lineHeight: 16 })
-  y += 14
-  calloutBox('Panels are uniform on purpose.', 'You size them all at once with S / M / L rather than one at a time — a storyboard where one shot is bigger than another is saying something you probably did not mean.', M, y, CW)
-
-  newPage('08 — Writing', 'Scratchpad')
-  y = heading('Scratchpad', M + 60)
-  y += 26
-  y = richParagraph("Every project gets one Scratchpad — a single ruled page for the thinking that doesn't belong pinned to a board: brief notes, a client quote, a stray idea, a to-do list.", M, y, CW, { lineHeight: 16 })
-  y += 12
-  y = richParagraph("It's a real lightweight rich-text editor — bold, italic, strikethrough, inline code, quotes, and lists — formatted with the toolbar at the top, not typed markdown. Content saves automatically as you type.", M, y, CW, { lineHeight: 16 })
-  y += 18
-
-  y = subhead('The paper quirk', y)
-  y = richParagraph('The page carries faint blue ruled lines and a pink margin rule, like a real notebook — list numbers and bullets sit in that margin gutter rather than beside the text, exactly like handwriting in a lined notebook. It\'s a small detail, but it\'s the clearest place the "paper, not software" idea shows up.', M, y, CW, { lineHeight: 16 })
-  y += 16
-  calloutBox('Scratchpad content travels.', 'Anything written here is pulled automatically into the Process Brief\'s Notes section on export — see section 10.', M, y, CW)
-
-  // ------------------------------------------------------------ 08 library --
-  newPage('09 — Reference', 'Library')
-  y = heading('Library', M + 60)
-  y += 26
-  y = richParagraph('The Library is a flat grid of every image and video across every project in Palma — a fast way to find something you remember but can\'t place. Click a thumbnail to open it full-size; a broken reference shows as a clearly labelled placeholder rather than a silent gap, so you always know when a source file has moved or been deleted on disk.', M, y, CW, { lineHeight: 16 })
-  y += 12
-  richParagraph('Because Palma persists images by their real disk path (or, for pasted/web content, a stable embedded copy), an asset should keep showing up here reliably across restarts — even if you later reorganise the project\'s board.', M, y, CW, { lineHeight: 16 })
-
-  // --------------------------------------------------------- 09 exporting --
-  newPage('10 — Sharing your work', 'Exporting & the Process Brief')
-  y = heading('Exporting & the Process Brief', M + 60)
-  y += 26
-  y = richParagraph('The **Export** button (top-right, inside a project) offers three things:', M, y, CW, { lineHeight: 16 })
-  y += 10
-  y = bulletList([
-    '**Dump Board** — a full canvas snapshot as PNG or PDF, at 1× or 2× resolution.',
-    '**Focus Board** — the zones and their contents, same format choices.',
-    '**Process Brief** — a complete, multi-page **landscape** PDF document: a cover with your project name and Direction statement, the Dump Board, one page per Focus zone — its reference grid followed by any comments pinned to that zone (with a "+N more" fallback if there isn\'t room for all of them; a zone with only comments and no images yet still gets a page) — a **Notes** page pulled straight from the Scratchpad, and a closing page. Every page shares the same paper-textured background and a consistent footer, so it reads as one designed document rather than a stack of screenshots.',
-  ], M, y, CW, { gap: 8 })
-  y += 8
-  calloutBox('Light or dark.', 'The Process Brief can be exported in either the light paper theme or a soft dark theme — pick whichever suits how it\'ll be viewed or printed.', M, y, CW)
-  y += 90
-  richParagraph('This is the artifact built for sharing outside Palma — with a client, a teammate, or for your own archive — everything the project stands for, collected into one file.', M, y, CW, { lineHeight: 16 })
-
-  // ------------------------------------------------------------ 10 clipper --
-  newPage('11 — Collecting from the web', 'The Palma Clipper')
-  y = heading('The Palma Clipper', M + 60)
-  y += 26
-  y = calloutBox('Coming soon.', 'The Palma Clipper is on the way and not available yet. This section previews how it will work so you know what to expect — the right-click "Save image to Palma" option will arrive in a future update.', M, y, CW)
-  y += 18
-  y = richParagraph('The Palma Clipper will be a small browser extension (Chrome, Edge, Brave, Arc, and Firefox) that adds a right-click **"Save image to Palma"** option on any image on the web.', M, y, CW, { lineHeight: 16 })
-  y += 12
-  const steps = [
-    'Make sure Palma is running — the extension talks to a small local server it hosts on your machine.',
-    'Right-click any image on a page and choose **Save image to Palma**.',
-    "It downloads straight into the open project's Dump Board — or the Inbox project if nothing's open.",
-  ]
-  steps.forEach((s, i) => {
-    pdf.setFont('Inter', 'bold'); pdf.setFontSize(10.5); pdf.setTextColor(INK)
-    pdf.text(`${i + 1}.`, M, y + 2)
-    y = richParagraph(s, M + 18, y, CW - 18, { lineHeight: 16 })
-    y += 8
-  })
-  y += 8
-  richParagraph("The extension only ever talks to Palma on your own computer — it never sends anything to a remote server, and it's rejected by the local server if the request doesn't come from the extension itself.", M, y, CW, { lineHeight: 16 })
-
-  // --------------------------------------------------------- 11 appearance --
-  newPage('12 — Appearance', 'Light & dark')
-  y = heading('Light & dark', M + 60)
-  y += 26
-  y = richParagraph("Palma defaults to a light paper theme. A **sun/moon switch** at the bottom of the sidebar, just above **New project**, switches the whole app — sidebar, tabs, canvases, everything — into a soft dark theme. The icon always shows what you'll switch _to_, not the current state: a moon while in light mode (click for dark), a sun while in dark mode (click for light) — two distinct icons, not one mark changing weight.", M, y, CW, { lineHeight: 16 })
-  y += 12
-  y = richParagraph("It's a deliberate, sticky choice: switching it doesn't reset when you navigate between projects or boards, and it's remembered the next time you open Palma.", M, y, CW, { lineHeight: 16 })
-  y += 12
-  richParagraph('Dark mode keeps the same paper grain texture and the same restrained, single-accent palette — it\'s a change of lighting, not a different app.', M, y, CW, { lineHeight: 16 })
-
-  // -------------------------------------------------------------- 12 tips --
-  newPage('13 — Workflow', 'Tips for a clean workflow')
-  y = heading('Tips for a clean workflow', M + 60)
-  y += 30
-  const tips = [
-    ['Let the Dump Board stay messy', "Resist tidying as you go — the Dump Board's whole job is to hold everything without judgement. Curation happens in Focus, deliberately, once you actually know what the project needs."],
-    ["Use groups for anything you'll move together", "A moodboard cluster, a before/after pair, a set of colour swatches — group them once so you're never re-selecting the same five items by hand."],
-    ['Write the Direction early', "Even a rough one-line Direction statement in Focus gives every zone you build afterward a reason to exist — and it's the first thing a reader sees in the Process Brief."],
-    ['Pin comments instead of relying on memory', "A note pinned to the exact image it's about survives far longer than a mental note — and it travels with the image if you move it."],
-    ['Export a Process Brief before a review', "It's the fastest way to hand someone the whole story of a project — the raw material, the curated direction, and your own notes — in one file they can open anywhere."],
-  ]
-  for (const [title, body] of tips) {
-    const bodyLines = pdf.splitTextToSize(body, CW - 32)
-    const boxH = bodyLines.length * 15 + 34
-    pdf.setDrawColor(224); pdf.setLineWidth(0.75); pdf.setFillColor(255, 255, 255)
-    pdf.roundedRect(M, y, CW, boxH, 4, 4, 'FD')
-    pdf.setFont('Inter', 'bold'); pdf.setFontSize(10); pdf.setTextColor(INK)
-    pdf.text(title.toUpperCase(), M + 16, y + 20, { charSpace: 0.6 })
-    richParagraph(body, M + 16, y + 38, CW - 32, { lineHeight: 15 })
-    y += boxH + 14
-  }
+  pdf.setPage(pdf.getNumberOfPages())
 
   // -------------------------------------------------------------- closing --
   pdf.addPage(); paper()
